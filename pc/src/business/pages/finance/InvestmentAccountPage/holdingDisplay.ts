@@ -66,15 +66,29 @@ export function isPendingSubscription(position: InvestmentPosition) {
   return position.subscriptionStatus === 'pending'
 }
 
+function getTodayIsoDate() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+// 基金当日净值是否待更新：以净值归属日期（quoteDate）为准，不是今天就说明
+// 当日净值尚未发布（QDII 常规滞后、数据源延迟），不能把最近一次（可能是昨日）
+// 净值涨跌当作今日盈亏展示。
+export function isFundQuoteStale(position: InvestmentPosition) {
+  if (position.productType !== 'fund' || isPendingSubscription(position)) {
+    return false
+  }
+  const quoteDate = position.quoteDate?.trim()
+  return !quoteDate || quoteDate.slice(0, 10) !== getTodayIsoDate()
+}
+
 export function hasConfirmedHoldingQuantity(position: InvestmentPosition) {
   const quantity = Number(position.holdingQuantity ?? 0)
   return Number.isFinite(quantity) && quantity > 0
 }
 
 export function shouldDisplayHolding(position: InvestmentPosition) {
-  if (position.productType !== 'fund') {
-    return true
-  }
+  // 份额为 0 的持仓（已清仓）不在持仓列表展示，历史收益在清仓页与汇总中体现
   return (
     hasConfirmedHoldingQuantity(position) || isPendingSubscription(position)
   )
@@ -155,13 +169,16 @@ export function getHoldingActionValue(position: InvestmentPosition) {
   if (isPendingSubscription(position)) {
     return formatCurrency(position.costAmount, 0)
   }
+  if (isFundQuoteStale(position)) {
+    return '待更新'
+  }
   return position.dayProfit === null || position.dayProfit === undefined
     ? '--'
     : formatCurrency(position.dayProfit)
 }
 
 export function getHoldingActionRate(position: InvestmentPosition) {
-  if (isPendingSubscription(position)) {
+  if (isPendingSubscription(position) || isFundQuoteStale(position)) {
     return ''
   }
   return position.dayProfitRate === null || position.dayProfitRate === undefined
@@ -175,7 +192,7 @@ export function getHoldingActionTone(
   if (isPendingSubscription(position)) {
     return 'inherit'
   }
-  if (position.dayProfit === null || position.dayProfit === undefined) {
+  if (isFundQuoteStale(position) || position.dayProfit === null || position.dayProfit === undefined) {
     return 'neutral'
   }
   const dayProfit = Number(position.dayProfit)
@@ -186,19 +203,23 @@ export function getHoldingActionTone(
 }
 
 export function getHoldingDayProfitText(position: InvestmentPosition) {
-  if (
-    isPendingSubscription(position) ||
-    position.dayProfit === null ||
-    position.dayProfit === undefined
-  ) {
+  if (isPendingSubscription(position)) {
     return '--'
   }
-  return formatCurrency(position.dayProfit)
+  if (isFundQuoteStale(position)) {
+    return '待更新'
+  }
+  return position.dayProfit === null || position.dayProfit === undefined
+    ? '--'
+    : formatCurrency(position.dayProfit)
 }
 
 export function getHoldingDayProfitRateText(position: InvestmentPosition) {
   if (isPendingSubscription(position)) {
     return '待确认'
+  }
+  if (isFundQuoteStale(position)) {
+    return '待更新'
   }
   return position.dayProfitRate === null || position.dayProfitRate === undefined
     ? '--'
@@ -208,7 +229,7 @@ export function getHoldingDayProfitRateText(position: InvestmentPosition) {
 export function getHoldingDayProfitTone(
   position: InvestmentPosition,
 ): HoldingTone {
-  if (isPendingSubscription(position)) {
+  if (isPendingSubscription(position) || isFundQuoteStale(position)) {
     return 'neutral'
   }
   return getHoldingActionTone(position)

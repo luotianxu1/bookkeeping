@@ -19,8 +19,10 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 import static com.example.app.service.InvestmentCalcUtils.*;
 
@@ -346,7 +348,26 @@ public class InvestmentQuoteSyncService {
             .last("LIMIT 1"));
     }
 
-        public InvestmentPriceQuoteEntity findSettlementQuoteByProductAndDate(Long productId, LocalDate quoteDate) {
+        /**
+     * 批量查询各产品的最新行情/净值归属日期。用于当日盈亏可见性判断：
+     * 同步任务跑过不代表当日净值已发布，必须以净值归属日期为准。
+     */
+    public Map<Long, LocalDate> findLatestQuoteDatesByProductIds(Collection<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return Map.of();
+        }
+        // 按 quote_date 降序取全量快照，首个出现的即是该产品的最新净值日期
+        return priceQuoteMapper.selectList(new LambdaQueryWrapper<InvestmentPriceQuoteEntity>()
+                .in(InvestmentPriceQuoteEntity::getProductId, productIds)
+                .orderByDesc(InvestmentPriceQuoteEntity::getQuoteDate))
+            .stream()
+            .collect(Collectors.toMap(
+                InvestmentPriceQuoteEntity::getProductId,
+                InvestmentPriceQuoteEntity::getQuoteDate,
+                (first, second) -> first));
+    }
+
+    public InvestmentPriceQuoteEntity findSettlementQuoteByProductAndDate(Long productId, LocalDate quoteDate) {
         if (productId == null || quoteDate == null) {
             return null;
         }

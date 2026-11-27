@@ -216,10 +216,10 @@ const totalSummaryProfitRate = computed(() => {
   return (totalSummaryProfit.value / currentCostAmount) * 100
 })
 const summaryDayProfitText = computed(() =>
-  summary.value.dayProfit === null || summary.value.dayProfit === undefined ? '--' : formatAmount(summary.value.dayProfit),
+  summary.value.dayProfit === null || summary.value.dayProfit === undefined ? '待更新' : formatAmount(summary.value.dayProfit),
 )
 const summaryDayProfitRateText = computed(() =>
-  summary.value.dayProfitRate === null || summary.value.dayProfitRate === undefined ? '--' : `${formatAmount(summary.value.dayProfitRate)}%`,
+  summary.value.dayProfitRate === null || summary.value.dayProfitRate === undefined ? '待更新' : `${formatAmount(summary.value.dayProfitRate)}%`,
 )
 
 const summaryMetrics = computed(() => [

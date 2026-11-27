@@ -208,13 +208,13 @@ const totalSummaryProfitRate = computed(() => {
 })
 const summaryDayProfitText = computed(() =>
   summary.value.dayProfit === null || summary.value.dayProfit === undefined
-    ? '--'
+    ? '待更新'
     : formatAmount(summary.value.dayProfit),
 )
 const summaryDayProfitRateText = computed(() =>
   summary.value.dayProfitRate === null ||
   summary.value.dayProfitRate === undefined
-    ? '--'
+    ? '待更新'
     : formatPercentage(summary.value.dayProfitRate),
 )
 

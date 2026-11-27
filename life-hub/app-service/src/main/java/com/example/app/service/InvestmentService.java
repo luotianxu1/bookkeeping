@@ -731,16 +731,45 @@ public class InvestmentService {
             .map(this::resolveInvestedBase)
             .reduce(BigDecimal.ZERO, BigDecimal::add)
             .setScale(2, RoundingMode.HALF_UP);
-        boolean allPositionsSyncedToday = !positions.isEmpty() && positions.stream().allMatch(this::hasTodayDayProfit);
-        BigDecimal dayProfit = allPositionsSyncedToday
-            ? sum(positions, InvestmentPositionEntity::getDayProfit)
-            : null;
+        // 当日盈亏只看当前持仓，且只汇总"当日数据已更新"的部分：
+        // 净值未发布的基金不拖垮整个汇总（列表中单独显示待更新），收益率分母同样只取已更新持仓市值
+        List<InvestmentPositionEntity> activeDayProfitPositions = positions.stream()
+            .filter(position -> ACTIVE_STATUS.equals(position.getStatus()))
+            .toList();
+        BigDecimal dayProfit = null;
+        BigDecimal dayProfitRate = null;
+        List<InvestmentPositionEntity> syncedPositions = activeDayProfitPositions.stream()
+            .filter(this::hasTodayDayProfit)
+            .toList();
+        if (!syncedPositions.isEmpty()) {
+            Map<Long, LocalDate> latestQuoteDates = quoteSyncService.findLatestQuoteDatesByProductIds(
+                syncedPositions.stream()
+                    .map(InvestmentPositionEntity::getProductId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet()));
+            Map<Long, InvestmentProductEntity> dayProfitProducts = loadProductsByIds(syncedPositions.stream()
+                .map(InvestmentPositionEntity::getProductId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet()));
+            List<InvestmentPositionEntity> upToDatePositions = syncedPositions.stream()
+                .filter(position -> isDayProfitUpToDate(position, dayProfitProducts, latestQuoteDates))
+                .toList();
+            if (!upToDatePositions.isEmpty()) {
+                dayProfit = sum(upToDatePositions, InvestmentPositionEntity::getDayProfit);
+                BigDecimal dayProfitBase = upToDatePositions.stream()
+                    .map(this::resolvePositionBalanceForAccount)
+                    .filter(value -> value != null)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)
+                    .setScale(2, RoundingMode.HALF_UP);
+                dayProfitRate = rate(dayProfit, dayProfitBase);
+            }
+        }
 
         InvestmentSummaryResponse response = new InvestmentSummaryResponse();
         response.setUserId(userId);
         response.setTotalMarketValue(totalMarketValue);
         response.setDayProfit(dayProfit);
-        response.setDayProfitRate(dayProfit == null ? null : rate(dayProfit, totalMarketValue.subtract(dayProfit)));
+        response.setDayProfitRate(dayProfitRate);
         response.setHoldingProfit(holdingProfit);
         response.setHoldingProfitRate(rate(holdingProfit, totalMarketValue.subtract(holdingProfit)));
         response.setCumulativeProfit(cumulativeProfit);
@@ -3003,7 +3032,15 @@ public class InvestmentService {
         InvestmentDividendPlanEntity recentDividendPlan
     ) {
         InvestmentPositionResponse response = new InvestmentPositionResponse();
-        boolean dayProfitVisible = hasTodayDayProfit(entity);
+        InvestmentPriceQuoteEntity latestQuote = entity.getProductId() == null
+            ? null
+            : quoteSyncService.findLatestQuoteByProductId(entity.getProductId());
+        // 当日盈亏可见 = 盈亏确按今天计算 && 基金最新净值归属日期为今天；
+        // 同步任务跑过不代表当日净值已发布（数据源常滞后），不能把最近一次（可能是昨日）净值涨跌当作今日盈亏。
+        boolean dayProfitVisible = hasTodayDayProfit(entity)
+            && (product == null
+                || !FUND_PRODUCT_TYPE.equals(product.getProductType())
+                || hasTodayQuote(latestQuote));
         response.setId(entity.getId());
         response.setUserId(entity.getUserId());
         response.setAccountId(entity.getAccountId());
@@ -3035,9 +3072,6 @@ public class InvestmentService {
         response.setIncludeInNetWorth(entity.getIncludeInNetWorth());
         response.setStatus(entity.getStatus());
         response.setLastSyncedAt(entity.getLastSyncedAt());
-        InvestmentPriceQuoteEntity latestQuote = entity.getProductId() == null
-            ? null
-            : quoteSyncService.findLatestQuoteByProductId(entity.getProductId());
         if (latestQuote != null) {
             response.setQuoteDate(latestQuote.getQuoteDate());
             response.setQuoteTime(latestQuote.getQuoteTime());
@@ -4105,6 +4139,37 @@ public class InvestmentService {
             && position.getLastSyncedAt() != null
             && LocalDate.now().equals(position.getLastSyncedAt().toLocalDate())
             && !position.getLastSyncedAt().toLocalTime().isBefore(FUND_PROFIT_SYNC_READY_TIME);
+    }
+
+    /** 最新行情/净值快照的归属日期是否为今天。 */
+    private boolean hasTodayQuote(InvestmentPriceQuoteEntity latestQuote) {
+        return latestQuote != null && LocalDate.now().equals(latestQuote.getQuoteDate());
+    }
+
+    /**
+     * 持仓当日盈亏是否可计入汇总：基金要求最新净值归属日期为今天，
+     * 避免把昨日净值涨跌混入"今日盈亏"；其他类型沿用同步时间判断。
+     */
+    private boolean isDayProfitUpToDate(
+        InvestmentPositionEntity position,
+        Map<Long, InvestmentProductEntity> products,
+        Map<Long, LocalDate> latestQuoteDates
+    ) {
+        InvestmentProductEntity product = position.getProductId() == null
+            ? null
+            : products.get(position.getProductId());
+        if (product == null || !FUND_PRODUCT_TYPE.equals(product.getProductType())) {
+            return true;
+        }
+        return latestQuoteDates != null && LocalDate.now().equals(latestQuoteDates.get(position.getProductId()));
+    }
+
+    private Map<Long, InvestmentProductEntity> loadProductsByIds(Collection<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return productMapper.selectByIds(productIds).stream()
+            .collect(Collectors.toMap(InvestmentProductEntity::getId, Function.identity()));
     }
 
     private InvestmentDividendResponse toDividendRecordResponse(InvestmentDividendRecordEntity entity) {

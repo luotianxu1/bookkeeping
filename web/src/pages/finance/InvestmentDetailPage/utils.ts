@@ -155,6 +155,17 @@ export function formatDateTimeLabel(value?: string | null) {
   return `${formatDate(date.getTime())} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
+/** 净值/行情归属日期展示：当年显示 MM-DD，跨年显示完整日期。 */
+export function formatQuoteDateLabel(value?: string | null) {
+  if (!value) return '--'
+  const date = new Date(`${value.trim().slice(0, 10)}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return value
+  const fullDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  return date.getFullYear() === new Date().getFullYear()
+    ? fullDate.slice(5)
+    : fullDate
+}
+
 export function formatDividendDate(value?: string | null) {
   if (!value) return '--'
   const date = new Date(`${value}T00:00:00`)

@@ -43,6 +43,7 @@ type InvestmentAccountCard = {
   stockCount: number
   fundCount: number
   dayProfit: number | null
+  hasStaleFundQuote: boolean
   totalProfit: number
 }
 
@@ -117,7 +118,10 @@ const investmentAccountCards = computed<InvestmentAccountCard[]>(() =>
     const accountPositions = positionGroups.value.get(account.id) ?? []
     const stockCount = accountPositions.filter((position) => position.productType === 'stock').length
     const fundCount = accountPositions.filter((position) => position.productType === 'fund').length
-    const dayProfitPositions = accountPositions.filter((position) => position.dayProfit !== null && position.dayProfit !== undefined)
+    // 净值待更新的基金不参与当日盈亏合计，避免把昨日净值涨跌计入"今日盈亏"
+    const dayProfitPositions = accountPositions.filter((position) =>
+      position.dayProfit !== null && position.dayProfit !== undefined && !isFundQuoteStale(position))
+    const hasStaleFundQuote = accountPositions.some((position) => isFundQuoteStale(position))
 
     return {
       account,
@@ -129,6 +133,7 @@ const investmentAccountCards = computed<InvestmentAccountCard[]>(() =>
       dayProfit: dayProfitPositions.length > 0
         ? dayProfitPositions.reduce((total, position) => total + Number(position.dayProfit), 0)
         : null,
+      hasStaleFundQuote,
       // 后端累计收益已含浮盈（已实现+分红+持仓盈亏），直接累加
       totalProfit: accountPositions.reduce(
         (total, position) => total + Number(position.cumulativeProfit ?? 0),
@@ -150,10 +155,10 @@ const totalSummaryProfitRate = computed(() => {
   return (totalSummaryProfit.value / currentCostAmount) * 100
 })
 const summaryDayProfitText = computed(() =>
-  summary.value.dayProfit === null || summary.value.dayProfit === undefined ? '--' : formatMetricAmount(summary.value.dayProfit),
+  summary.value.dayProfit === null || summary.value.dayProfit === undefined ? '待更新' : formatMetricAmount(summary.value.dayProfit),
 )
 const summaryDayProfitRateText = computed(() =>
-  summary.value.dayProfitRate === null || summary.value.dayProfitRate === undefined ? '--' : `${formatMetricAmount(summary.value.dayProfitRate)}%`,
+  summary.value.dayProfitRate === null || summary.value.dayProfitRate === undefined ? '待更新' : `${formatMetricAmount(summary.value.dayProfitRate)}%`,
 )
 
 const summaryMetrics = computed(() => [
@@ -215,9 +220,7 @@ function hasConfirmedHoldingQuantity(position: InvestmentPosition) {
 }
 
 function shouldDisplayHolding(position: InvestmentPosition) {
-  if (position.productType !== 'fund') {
-    return true
-  }
+  // 份额为 0 的持仓（已清仓）不在持仓列表展示，历史收益在清仓页与汇总中体现
   return hasConfirmedHoldingQuantity(position) || isPendingSubscription(position)
 }
 
@@ -383,8 +386,26 @@ function formatSignedCurrency(value: number) {
   return `${sign}¥${formatAmount(value)}`
 }
 
-function formatNullableSignedCurrency(value?: number | null) {
-  return value === null || value === undefined ? '--' : formatSignedCurrency(value)
+// 基金当日净值是否待更新：以净值归属日期（quoteDate）为准，不是今天说明当日净值尚未发布，
+// 不能把最近一次（可能是昨日）净值涨跌当作今日盈亏。
+function isFundQuoteStale(position: InvestmentPosition) {
+  if (position.productType !== 'fund' || position.subscriptionStatus === 'pending') {
+    return false
+  }
+  const quoteDate = position.quoteDate?.trim()
+  return !quoteDate || quoteDate.slice(0, 10) !== formatTodayIsoDate()
+}
+
+function formatTodayIsoDate() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+function formatAccountDayProfit(card: InvestmentAccountCard) {
+  if (card.dayProfit !== null && card.dayProfit !== undefined) {
+    return formatSignedCurrency(card.dayProfit)
+  }
+  return card.hasStaleFundQuote ? '待更新' : '--'
 }
 
 function showFeedback(message: string, type: 'success' | 'error') {
@@ -499,7 +520,7 @@ function showFeedback(message: string, type: 'success' | 'error') {
                 <AmountText
                   tag="strong"
                   class="investment-account-list-card-profit-value"
-                  :value="formatNullableSignedCurrency(card.dayProfit)"
+                  :value="formatAccountDayProfit(card)"
                   show-sign
                   show-unit
                 />

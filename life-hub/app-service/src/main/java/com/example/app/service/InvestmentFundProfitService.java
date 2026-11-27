@@ -926,6 +926,8 @@ public class InvestmentFundProfitService {
         Map<Long, PositionPeriodProfit> positionProfitMap
     ) {
         return context.positions().stream()
+            // 已清仓（份额为0）的持仓不在收益明细中展示；其历史收益仍计入趋势/日历/汇总
+            .filter(position -> !CLOSED_STATUS.equals(position.getStatus()))
             .map(position -> {
                 PositionPeriodProfit profit = positionProfitMap.get(position.getId());
                 if (profit == null) {

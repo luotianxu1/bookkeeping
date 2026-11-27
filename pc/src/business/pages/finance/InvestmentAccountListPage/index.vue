@@ -43,6 +43,7 @@ type InvestmentAccountCard = {
   stockCount: number
   fundCount: number
   dayProfit: number | null
+  hasStaleFundQuote: boolean
   totalProfit: number
 }
 
@@ -127,9 +128,15 @@ const investmentAccountCards = computed<InvestmentAccountCard[]>(() =>
     const fundCount = accountPositions.filter(
       (position) => position.productType === 'fund',
     ).length
+    // 净值待更新的基金不参与当日盈亏合计，避免把昨日净值涨跌计入"今日盈亏"
     const dayProfitPositions = accountPositions.filter(
       (position) =>
-        position.dayProfit !== null && position.dayProfit !== undefined,
+        position.dayProfit !== null &&
+        position.dayProfit !== undefined &&
+        !isFundQuoteStale(position),
+    )
+    const hasStaleFundQuote = accountPositions.some((position) =>
+      isFundQuoteStale(position),
     )
 
     return {
@@ -146,6 +153,7 @@ const investmentAccountCards = computed<InvestmentAccountCard[]>(() =>
               0,
             )
           : null,
+      hasStaleFundQuote,
       // 后端累计收益已含浮盈（已实现+分红+持仓盈亏），直接累加
       totalProfit: accountPositions.reduce(
         (total, position) =>
@@ -212,9 +220,7 @@ function hasConfirmedHoldingQuantity(position: InvestmentPosition) {
 }
 
 function shouldDisplayHolding(position: InvestmentPosition) {
-  if (position.productType !== 'fund') {
-    return true
-  }
+  // 份额为 0 的持仓（已清仓）不在持仓列表展示，历史收益在清仓页与汇总中体现
   return (
     hasConfirmedHoldingQuantity(position) || isPendingSubscription(position)
   )
@@ -362,10 +368,26 @@ function formatSignedCurrency(value: number) {
   return `${sign}¥${formatAmount(value)}`
 }
 
-function formatNullableSignedCurrency(value?: number | null) {
-  return value === null || value === undefined
-    ? '--'
-    : formatSignedCurrency(value)
+// 基金当日净值是否待更新：以净值归属日期（quoteDate）为准，不是今天说明当日净值尚未发布，
+// 不能把最近一次（可能是昨日）净值涨跌当作今日盈亏。
+function isFundQuoteStale(position: InvestmentPosition) {
+  if (position.productType !== 'fund' || position.subscriptionStatus === 'pending') {
+    return false
+  }
+  const quoteDate = position.quoteDate?.trim()
+  return !quoteDate || quoteDate.slice(0, 10) !== formatTodayIsoDate()
+}
+
+function formatTodayIsoDate() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+function formatAccountDayProfit(row: InvestmentAccountCard) {
+  if (row.dayProfit !== null && row.dayProfit !== undefined) {
+    return formatSignedCurrency(row.dayProfit)
+  }
+  return row.hasStaleFundQuote ? '待更新' : '--'
 }
 
 function showFeedback(message: string, type: 'success' | 'error') {
@@ -432,7 +454,7 @@ type DesktopRow = (typeof investmentAccountCards.value)[number]
               :class="profitToneClass(row.dayProfit)"
             >
               <span>当日收益</span>
-              <strong>{{ formatNullableSignedCurrency(row.dayProfit) }}</strong>
+              <strong>{{ formatAccountDayProfit(row) }}</strong>
             </div>
             <div
               class="invest-account-profit"

@@ -49,6 +49,7 @@ import {
   getDividendStatusLabel,
   isInitialFundSubscriptionTransaction,
   isTodayMarketData,
+  formatQuoteDateLabel,
   statClass,
   statTone,
   toneByNumber,
@@ -143,7 +144,11 @@ const displayUpdatedAt = computed(() => {
   if (currentPosition.value?.subscriptionStatus === 'pending') {
     return '待确认'
   }
-  // 展示净值/行情快照自身的更新时间，而非本地同步时间
+  // 基金以净值归属日期为准：quote_time 是本地抓取时刻，旧净值被补抓刷新时也会更新，
+  // 显示抓取时间会让人误以为当日净值已发布
+  if (isFundPosition.value && currentPosition.value?.quoteDate) {
+    return `净值更新于 ${formatQuoteDateLabel(currentPosition.value.quoteDate)}`
+  }
   const updatedAt = formatDateTimeLabel(currentPosition.value?.quoteTime ?? currentPosition.value?.lastSyncedAt)
   return updatedAt === '--' ? '净值更新于 --' : `净值更新于 ${updatedAt}`
 })
