@@ -111,6 +111,11 @@
   color: var(--color-chart-axis);
 }
 
+.overview-stat-card strong.is-loss,
+.bucket-card-metrics b.is-loss {
+  color: var(--color-success);
+}
+
 .calendar-weekdays,
 .calendar-grid,
 .bucket-grid,

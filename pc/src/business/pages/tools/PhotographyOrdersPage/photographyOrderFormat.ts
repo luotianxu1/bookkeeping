@@ -16,6 +16,7 @@ export const typeOptions: Array<{
   { label: '婚礼', value: 'wedding' },
   { label: '领证', value: 'marriage_registration' },
   { label: '毕业照', value: 'graduation' },
+  { label: '互动相机', value: 'interactive_camera' },
 ]
 
 export function isCashAccount(account: Account) {
@@ -139,6 +140,13 @@ export function amountTextClass(value: number | string | null | undefined) {
   return Number(value ?? 0) === 0 ? 'is-zero' : ''
 }
 
+export function netProfitClass(value: number | string | null | undefined) {
+  const amount = Number(value ?? 0)
+  if (amount < 0) return 'is-loss'
+  if (amount > 0) return 'is-profit'
+  return 'is-zero'
+}
+
 export function buildCurrentMonth() {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
@@ -212,6 +220,7 @@ export function typeAccent(type: string) {
       marriage_registration: rootStyle
         .getPropertyValue('--color-orange')
         .trim(),
+      interactive_camera: rootStyle.getPropertyValue('--color-brand').trim(),
     }[type] ?? rootStyle.getPropertyValue('--color-brand').trim()
   )
 }

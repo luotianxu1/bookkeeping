@@ -61,6 +61,7 @@ export function useOverviewCharts(options: {
     const displayedTrendPoints = resolveDisplayedTrendPoints()
     const labels = displayedTrendPoints.map((item) => item.label)
     const incomeValues = displayedTrendPoints.map((item) => Number(item.contractAmount ?? 0))
+    const netProfitValues = displayedTrendPoints.map((item) => Number(item.netProfit ?? 0))
     const rootStyle = getComputedStyle(document.documentElement)
     const tooltipBg = rootStyle.getPropertyValue('--color-chart-tooltip-bg').trim()
     const tooltipBorder = rootStyle.getPropertyValue('--color-chart-tooltip-border').trim()
@@ -68,6 +69,7 @@ export function useOverviewCharts(options: {
     const chartAxis = rootStyle.getPropertyValue('--color-chart-axis').trim()
     const chartSplit = rootStyle.getPropertyValue('--color-bg-soft-2').trim()
     const incomeColor = rootStyle.getPropertyValue('--color-danger').trim()
+    const profitColor = rootStyle.getPropertyValue('--color-brand').trim()
 
     const option: EChartsCoreOption = {
       grid: { left: 0, right: 18, top: 28, bottom: 28, containLabel: true },
@@ -114,6 +116,15 @@ export function useOverviewCharts(options: {
           barMaxWidth: 18,
           itemStyle: { color: incomeColor, borderRadius: [8, 8, 0, 0] },
           emphasis: { itemStyle: { color: incomeColor } },
+        },
+        {
+          name: '净利润',
+          type: 'line',
+          data: netProfitValues,
+          smooth: true,
+          symbolSize: 6,
+          lineStyle: { color: profitColor, width: 2 },
+          itemStyle: { color: profitColor },
         },
       ],
     }

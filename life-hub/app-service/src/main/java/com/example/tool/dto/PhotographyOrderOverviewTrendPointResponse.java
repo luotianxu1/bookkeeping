@@ -14,4 +14,6 @@ public class PhotographyOrderOverviewTrendPointResponse {
     private Integer pendingCount;
     private BigDecimal totalIncome;
     private BigDecimal contractAmount;
+    private BigDecimal costAmount;
+    private BigDecimal netProfit;
 }

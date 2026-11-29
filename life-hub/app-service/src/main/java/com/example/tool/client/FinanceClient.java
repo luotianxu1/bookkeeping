@@ -76,4 +76,13 @@ public class FinanceClient {
     public void voidPhotographyIncome(Long transactionId, Long userId) {
         photographyAccountingService.voidPhotographyIncome(transactionId, userId);
     }
+
+    /** 查询摄影成本支出（多单共用成本按独立流水记录） */
+    public List<PhotographyAccountingService.PhotographyCostView> listPhotographyCosts(
+        Long userId,
+        LocalDateTime start,
+        LocalDateTime end
+    ) {
+        return photographyAccountingService.listPhotographyCosts(userId, start, end);
+    }
 }

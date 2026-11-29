@@ -22,6 +22,7 @@ import {
   formatDateLabel,
   hasOrderFoot,
   isBucketWeekend,
+  netProfitClass,
   orderTypeLabel,
   receivedAmount,
   statusClass,
@@ -58,6 +59,8 @@ const pageError = ref('')
 let requestSerial = 0
 
 const summary = computed(() => overview.value?.summary ?? null)
+const netProfitValue = computed(() => Number(summary.value?.netProfit ?? 0))
+const totalCostValue = computed(() => Number(summary.value?.totalCostAmount ?? 0))
 const orders = computed(() => (viewMode.value === 'calendar' ? calendarOrders.value : overview.value?.orders ?? []))
 const trendPoints = computed(() => overview.value?.trendPoints ?? [])
 const typeStats = computed(() => overview.value?.typeStats ?? [])
@@ -374,6 +377,14 @@ function formatDateTime(value: string) {
           <span>总金额</span>
           <strong :class="amountTextClass(summary?.totalContractAmount)">{{ formatCurrency(summary?.totalContractAmount) }}</strong>
         </article>
+        <article class="overview-stat-card">
+          <span>摄影成本</span>
+          <strong :class="amountTextClass(totalCostValue)">{{ formatCurrency(totalCostValue) }}</strong>
+        </article>
+        <article class="overview-stat-card">
+          <span>净利润</span>
+          <strong :class="netProfitClass(netProfitValue)">{{ formatCurrency(netProfitValue) }}</strong>
+        </article>
       </div>
     </section>
 
@@ -423,6 +434,7 @@ function formatDateTime(value: string) {
               <div class="bucket-card-metrics">
                 <span>{{ bucket.orderCount }} 单</span>
                 <b :class="amountTextClass(bucket.contractAmount)">{{ formatCurrency(bucket.contractAmount) }}</b>
+                <span>净赚 <b :class="netProfitClass(bucket.netProfit)">{{ formatCurrency(bucket.netProfit) }}</b></span>
               </div>
             </template>
           </button>

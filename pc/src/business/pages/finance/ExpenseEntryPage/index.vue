@@ -84,6 +84,7 @@ const accountSelectOptions = computed<ExpenseInlineSelectOption[]>(() =>
 )
 const entryTime = ref(formatDateTimeLocal(new Date()))
 const note = ref('')
+const photographyExpense = ref(false)
 const amountInput = ref('0.00')
 const loading = ref(true)
 const formReady = ref(false)
@@ -384,6 +385,8 @@ async function saveTransaction() {
       currencyCode: selectedAccount.value?.currencyCode ?? 'CNY',
       accountId: accountId.value,
       categoryId: activeCategoryId.value,
+      photographyExpense:
+        transactionType.value === 'expense' ? photographyExpense.value : false,
       title: note.value.trim() || selectedCategory.value?.name,
       remark: note.value.trim() || null,
       occurredAt: entryTime.value,
@@ -398,6 +401,7 @@ async function saveTransaction() {
       submission.reset()
       amountInput.value = '0.00'
       note.value = ''
+      photographyExpense.value = false
       outgoingAllocations.value = []
       incomingAllocations.value = []
       showFeedback('新增成功', 'success')
@@ -553,6 +557,7 @@ function applyEditingFormValues() {
   }
 
   note.value = parseRouteText(route.query.remark) ?? ''
+  photographyExpense.value = parseRouteText(route.query.photographyExpense) === 'true'
 }
 
 function parseRouteText(value: unknown) {
@@ -671,6 +676,12 @@ function syncActiveLeafCategory(
                 可用余额 {{ formatAccountBalance(currentAvailable) }} · 目标预留
                 {{ formatAccountBalance(currentReserved) }}
               </p>
+              <el-form-item
+                v-if="entryType === '支出'"
+                label="摄影支出"
+              >
+                <el-checkbox v-model="photographyExpense" />
+              </el-form-item>
             </template>
             <template v-else>
               <ExpenseInlineSelect
@@ -692,6 +703,7 @@ function syncActiveLeafCategory(
               v-model="outgoingAllocations"
               :goals="eligibleOutgoingGoals"
               label="扣减储蓄目标"
+              :show-optional="false"
               :disabled="saving"
             />
             <SavingsAllocationFields
@@ -699,6 +711,7 @@ function syncActiveLeafCategory(
               v-model="incomingAllocations"
               :goals="eligibleIncomingGoals"
               label="计入储蓄目标"
+              :show-optional="false"
               :disabled="saving"
             />
           </div>

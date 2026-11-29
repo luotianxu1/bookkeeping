@@ -60,7 +60,8 @@ public class PhotographyOrderService {
         "thanks_banquet",
         "wedding",
         "marriage_registration",
-        "graduation"
+        "graduation",
+        "interactive_camera"
     );
 
     private final PhotographyOrderMapper photographyOrderMapper;
@@ -122,10 +123,20 @@ public class PhotographyOrderService {
             .orderByDesc(PhotographyOrderEntity::getId));
 
         String normalizedView = normalizeOverviewView(view);
+        LocalDateTime[] range = resolveOverviewRange(normalizedView, anchor);
+        List<com.example.app.service.PhotographyAccountingService.PhotographyCostView> costs =
+            financeClient.listPhotographyCosts(userId, range[0], range[1]);
+        Map<String, BigDecimal> costByKey = buildCostByKey(costs, normalizedView);
+        BigDecimal totalCost = costs.stream()
+            .map(com.example.app.service.PhotographyAccountingService.PhotographyCostView::amount)
+            .filter(amount -> amount != null)
+            .reduce(BigDecimal.ZERO, BigDecimal::add)
+            .setScale(2, RoundingMode.HALF_UP);
+
         return switch (normalizedView) {
-            case OVERVIEW_VIEW_YEAR -> buildYearOverview(entities, anchor);
-            case OVERVIEW_VIEW_MONTH -> buildMonthOverview(entities, anchor);
-            default -> buildCalendarOverview(entities, anchor, selectedDate);
+            case OVERVIEW_VIEW_YEAR -> buildYearOverview(entities, anchor, costByKey, totalCost);
+            case OVERVIEW_VIEW_MONTH -> buildMonthOverview(entities, anchor, costByKey, totalCost);
+            default -> buildCalendarOverview(entities, anchor, selectedDate, costByKey, totalCost);
         };
     }
 
@@ -330,6 +341,62 @@ public class PhotographyOrderService {
         return normalized;
     }
 
+    private LocalDateTime[] resolveOverviewRange(String view, String anchor) {
+        if (OVERVIEW_VIEW_MONTH.equals(view)) {
+            int year = parseYear(anchor, LocalDate.now().getYear());
+            return new LocalDateTime[]{
+                LocalDate.of(year, 1, 1).atStartOfDay(),
+                LocalDate.of(year + 1, 1, 1).atStartOfDay()
+            };
+        }
+        if (OVERVIEW_VIEW_YEAR.equals(view)) {
+            int endYear = parseYear(anchor, LocalDate.now().getYear());
+            return new LocalDateTime[]{
+                LocalDate.of(endYear - 4, 1, 1).atStartOfDay(),
+                LocalDate.of(endYear + 1, 1, 1).atStartOfDay()
+            };
+        }
+        YearMonth month = parseYearMonth(anchor, YearMonth.now());
+        return new LocalDateTime[]{
+            month.atDay(1).atStartOfDay(),
+            month.plusMonths(1).atDay(1).atStartOfDay()
+        };
+    }
+
+    private Map<String, BigDecimal> buildCostByKey(
+        List<com.example.app.service.PhotographyAccountingService.PhotographyCostView> costs,
+        String view
+    ) {
+        if (OVERVIEW_VIEW_MONTH.equals(view)) {
+            return costs.stream()
+                .filter(cost -> cost.occurredAt() != null)
+                .collect(Collectors.toMap(
+                    cost -> YearMonth.from(cost.occurredAt()).toString(),
+                    PhotographyOrderService::costAmount,
+                    BigDecimal::add));
+        }
+        if (OVERVIEW_VIEW_YEAR.equals(view)) {
+            return costs.stream()
+                .filter(cost -> cost.occurredAt() != null)
+                .collect(Collectors.toMap(
+                    cost -> String.valueOf(cost.occurredAt().getYear()),
+                    PhotographyOrderService::costAmount,
+                    BigDecimal::add));
+        }
+        return costs.stream()
+            .filter(cost -> cost.occurredAt() != null)
+            .collect(Collectors.toMap(
+                cost -> cost.occurredAt().toLocalDate().toString(),
+                PhotographyOrderService::costAmount,
+                BigDecimal::add));
+    }
+
+    private static BigDecimal costAmount(
+        com.example.app.service.PhotographyAccountingService.PhotographyCostView cost
+    ) {
+        return cost.amount() == null ? BigDecimal.ZERO : cost.amount();
+    }
+
     private String normalizeStatus(String status) {
         if (!StringUtils.hasText(status)) {
             return null;
@@ -428,6 +495,7 @@ public class PhotographyOrderService {
             case "wedding" -> "婚礼";
             case "marriage_registration" -> "领证";
             case "graduation" -> "毕业照";
+            case "interactive_camera" -> "互动相机";
             default -> orderType;
         };
     }
@@ -444,7 +512,9 @@ public class PhotographyOrderService {
     private PhotographyOrderOverviewResponse buildCalendarOverview(
         List<PhotographyOrderEntity> entities,
         String anchor,
-        String selectedDate
+        String selectedDate,
+        Map<String, BigDecimal> costByKey,
+        BigDecimal totalCost
     ) {
         YearMonth month = parseYearMonth(anchor, YearMonth.now());
         LocalDate targetDate = parseLocalDate(selectedDate, null);
@@ -468,15 +538,20 @@ public class PhotographyOrderService {
         response.setSelectedValue(selectedTargetDate == null ? null : selectedTargetDate.toString());
         response.setTitle(month.getMonthValue() + "月订单总览");
         response.setSubtitle("点击有订单的日期查看当天订单");
-        response.setSummary(buildSummary(monthOrders));
-        response.setTrendPoints(buildDailyTrendPoints(monthOrders, month));
+        response.setSummary(buildSummary(monthOrders, totalCost));
+        response.setTrendPoints(buildDailyTrendPoints(monthOrders, month, costByKey));
         response.setTypeStats(buildTypeStats(monthOrders));
-        response.setBuckets(buildCalendarBuckets(monthOrders, month, selectedTargetDate, calendarService.officialDayMarks(month.getYear())));
+        response.setBuckets(buildCalendarBuckets(monthOrders, month, selectedTargetDate, calendarService.officialDayMarks(month.getYear()), costByKey));
         response.setOrders(toResponses(periodOrders));
         return response;
     }
 
-    private PhotographyOrderOverviewResponse buildMonthOverview(List<PhotographyOrderEntity> entities, String anchor) {
+    private PhotographyOrderOverviewResponse buildMonthOverview(
+        List<PhotographyOrderEntity> entities,
+        String anchor,
+        Map<String, BigDecimal> costByKey,
+        BigDecimal totalCost
+    ) {
         int year = parseYear(anchor, LocalDate.now().getYear());
         List<PhotographyOrderEntity> periodOrders = entities.stream()
             .filter(entity -> entity.getShootAt() != null && entity.getShootAt().getYear() == year)
@@ -488,15 +563,20 @@ public class PhotographyOrderService {
         response.setSelectedValue(String.valueOf(year));
         response.setTitle(year + "年月度总览");
         response.setSubtitle("查看全年 12 个月的档期分布与收入变化");
-        response.setSummary(buildSummary(periodOrders));
-        response.setTrendPoints(buildYearTrendPoints(periodOrders, year));
+        response.setSummary(buildSummary(periodOrders, totalCost));
+        response.setTrendPoints(buildYearTrendPoints(periodOrders, year, costByKey));
         response.setTypeStats(buildTypeStats(periodOrders));
-        response.setBuckets(buildYearBuckets(periodOrders, year));
+        response.setBuckets(buildYearBuckets(periodOrders, year, costByKey));
         response.setOrders(toResponses(periodOrders));
         return response;
     }
 
-    private PhotographyOrderOverviewResponse buildYearOverview(List<PhotographyOrderEntity> entities, String anchor) {
+    private PhotographyOrderOverviewResponse buildYearOverview(
+        List<PhotographyOrderEntity> entities,
+        String anchor,
+        Map<String, BigDecimal> costByKey,
+        BigDecimal totalCost
+    ) {
         int endYear = parseYear(anchor, LocalDate.now().getYear());
         int startYear = endYear - 4;
         List<PhotographyOrderEntity> periodOrders = entities.stream()
@@ -511,15 +591,15 @@ public class PhotographyOrderService {
         response.setSelectedValue(startYear + "-" + endYear);
         response.setTitle("近5年订单总览");
         response.setSubtitle(startYear + " - " + endYear + " 的收入趋势与类型分布");
-        response.setSummary(buildSummary(periodOrders));
-        response.setTrendPoints(buildFiveYearTrendPoints(periodOrders, startYear, endYear));
+        response.setSummary(buildSummary(periodOrders, totalCost));
+        response.setTrendPoints(buildFiveYearTrendPoints(periodOrders, startYear, endYear, costByKey));
         response.setTypeStats(buildTypeStats(periodOrders));
-        response.setBuckets(buildFiveYearBuckets(periodOrders, startYear, endYear));
+        response.setBuckets(buildFiveYearBuckets(periodOrders, startYear, endYear, costByKey));
         response.setOrders(toResponses(periodOrders));
         return response;
     }
 
-    private PhotographyOrderOverviewSummaryResponse buildSummary(List<PhotographyOrderEntity> entities) {
+    private PhotographyOrderOverviewSummaryResponse buildSummary(List<PhotographyOrderEntity> entities, BigDecimal totalCost) {
         PhotographyOrderOverviewSummaryResponse response = new PhotographyOrderOverviewSummaryResponse();
         List<PhotographyOrderEntity> activeEntities = activeOrders(entities);
         BigDecimal totalContractAmount = sumAmount(activeEntities, PhotographyOrderEntity::getTotalAmount);
@@ -528,6 +608,10 @@ public class PhotographyOrderService {
         BigDecimal depositIncome = sumReceivedDeposit(entities);
         BigDecimal finalIncome = sumReceivedFinal(activeEntities);
         BigDecimal totalReceivedAmount = depositIncome.add(finalIncome).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal totalCostAmount = totalCost == null
+            ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+            : totalCost.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal netProfit = totalReceivedAmount.subtract(totalCostAmount).setScale(2, RoundingMode.HALF_UP);
         BigDecimal pendingFinalAmount = sumPendingFinal(activeEntities);
 
         response.setTotalOrders(entities.size());
@@ -539,6 +623,8 @@ public class PhotographyOrderService {
         response.setTotalFinalAmount(totalFinalAmount);
         response.setDepositIncome(depositIncome);
         response.setFinalIncome(finalIncome);
+        response.setTotalCostAmount(totalCostAmount);
+        response.setNetProfit(netProfit);
         response.setPendingFinalAmount(pendingFinalAmount);
         response.setAverageContractAmount(activeEntities.isEmpty()
             ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
@@ -548,24 +634,31 @@ public class PhotographyOrderService {
 
     private List<PhotographyOrderOverviewTrendPointResponse> buildDailyTrendPoints(
         List<PhotographyOrderEntity> entities,
-        YearMonth month
+        YearMonth month,
+        Map<String, BigDecimal> costByKey
     ) {
         return month.atDay(1).datesUntil(month.plusMonths(1).atDay(1))
             .map(date -> buildTrendPoint(
                 date.toString(),
                 String.valueOf(date.getDayOfMonth()),
-                entities.stream().filter(entity -> isInDate(entity, date)).toList()
+                entities.stream().filter(entity -> isInDate(entity, date)).toList(),
+                costByKey
             ))
             .toList();
     }
 
-    private List<PhotographyOrderOverviewTrendPointResponse> buildYearTrendPoints(List<PhotographyOrderEntity> entities, int year) {
+    private List<PhotographyOrderOverviewTrendPointResponse> buildYearTrendPoints(
+        List<PhotographyOrderEntity> entities,
+        int year,
+        Map<String, BigDecimal> costByKey
+    ) {
         return Stream.iterate(YearMonth.of(year, 1), current -> current.plusMonths(1))
             .limit(12)
             .map(month -> buildTrendPoint(
                 month.toString(),
                 month.getMonthValue() + "月",
-                entities.stream().filter(entity -> isInMonth(entity, month)).toList()
+                entities.stream().filter(entity -> isInMonth(entity, month)).toList(),
+                costByKey
             ))
             .toList();
     }
@@ -573,7 +666,8 @@ public class PhotographyOrderService {
     private List<PhotographyOrderOverviewTrendPointResponse> buildFiveYearTrendPoints(
         List<PhotographyOrderEntity> entities,
         int startYear,
-        int endYear
+        int endYear,
+        Map<String, BigDecimal> costByKey
     ) {
         return Stream.iterate(startYear, year -> year + 1)
             .limit(endYear - startYear + 1L)
@@ -582,7 +676,8 @@ public class PhotographyOrderService {
                 year + "年",
                 entities.stream()
                     .filter(entity -> entity.getShootAt() != null && entity.getShootAt().getYear() == year)
-                    .toList()
+                    .toList(),
+                costByKey
             ))
             .toList();
     }
@@ -590,7 +685,8 @@ public class PhotographyOrderService {
     private PhotographyOrderOverviewTrendPointResponse buildTrendPoint(
         String key,
         String label,
-        List<PhotographyOrderEntity> entities
+        List<PhotographyOrderEntity> entities,
+        Map<String, BigDecimal> costByKey
     ) {
         PhotographyOrderOverviewTrendPointResponse response = new PhotographyOrderOverviewTrendPointResponse();
         List<PhotographyOrderEntity> activeEntities = activeOrders(entities);
@@ -599,8 +695,12 @@ public class PhotographyOrderService {
         response.setOrderCount(entities.size());
         response.setShotCount((int) entities.stream().filter(entity -> STATUS_SHOT.equals(entity.getStatus())).count());
         response.setPendingCount((int) entities.stream().filter(entity -> STATUS_PENDING.equals(entity.getStatus())).count());
-        response.setTotalIncome(sumReceivedAmount(entities));
+        BigDecimal totalIncome = sumReceivedAmount(entities);
+        BigDecimal costAmount = costByKey.getOrDefault(key, BigDecimal.ZERO);
+        response.setTotalIncome(totalIncome);
         response.setContractAmount(sumAmount(activeEntities, PhotographyOrderEntity::getTotalAmount));
+        response.setCostAmount(costAmount);
+        response.setNetProfit(totalIncome.subtract(costAmount).setScale(2, RoundingMode.HALF_UP));
         return response;
     }
 
@@ -630,7 +730,8 @@ public class PhotographyOrderService {
         List<PhotographyOrderEntity> entities,
         YearMonth month,
         LocalDate selectedDate,
-        Map<LocalDate, CalendarService.CalendarDayMark> dayMarks
+        Map<LocalDate, CalendarService.CalendarDayMark> dayMarks,
+        Map<String, BigDecimal> costByKey
     ) {
         LocalDate start = month.atDay(1).with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
         LocalDate end = month.atEndOfMonth().with(TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY));
@@ -643,7 +744,8 @@ public class PhotographyOrderService {
                     toWeekdayShortLabel(date),
                     entities.stream().filter(entity -> isInDate(entity, date)).toList(),
                     date.equals(selectedDate),
-                    YearMonth.from(date).equals(month)
+                    YearMonth.from(date).equals(month),
+                    costByKey
                 );
                 bucket.setHolidayLabel(dayMark == null ? null : dayMark.holidayLabel());
                 bucket.setWorkdayLabel(dayMark == null ? null : dayMark.workdayLabel());
@@ -663,12 +765,17 @@ public class PhotographyOrderService {
                 toWeekdayShortLabel(date),
                 entities.stream().filter(entity -> isInDate(entity, date)).toList(),
                 false,
-                true
+                true,
+                Map.of()
             ))
             .toList();
     }
 
-    private List<PhotographyOrderOverviewBucketResponse> buildYearBuckets(List<PhotographyOrderEntity> entities, int year) {
+    private List<PhotographyOrderOverviewBucketResponse> buildYearBuckets(
+        List<PhotographyOrderEntity> entities,
+        int year,
+        Map<String, BigDecimal> costByKey
+    ) {
         return Stream.iterate(YearMonth.of(year, 1), current -> current.plusMonths(1))
             .limit(12)
             .map(month -> buildBucket(
@@ -677,7 +784,8 @@ public class PhotographyOrderService {
                 month.getMonth().getDisplayName(TextStyle.SHORT, Locale.CHINA),
                 entities.stream().filter(entity -> isInMonth(entity, month)).toList(),
                 false,
-                true
+                true,
+                costByKey
             ))
             .toList();
     }
@@ -685,7 +793,8 @@ public class PhotographyOrderService {
     private List<PhotographyOrderOverviewBucketResponse> buildFiveYearBuckets(
         List<PhotographyOrderEntity> entities,
         int startYear,
-        int endYear
+        int endYear,
+        Map<String, BigDecimal> costByKey
     ) {
         return Stream.iterate(startYear, year -> year + 1)
             .limit(endYear - startYear + 1L)
@@ -697,7 +806,8 @@ public class PhotographyOrderService {
                     .filter(entity -> entity.getShootAt() != null && entity.getShootAt().getYear() == year)
                     .toList(),
                 false,
-                true
+                true,
+                costByKey
             ))
             .toList();
     }
@@ -708,7 +818,8 @@ public class PhotographyOrderService {
         String subLabel,
         List<PhotographyOrderEntity> entities,
         boolean selected,
-        boolean currentScope
+        boolean currentScope,
+        Map<String, BigDecimal> costByKey
     ) {
         PhotographyOrderOverviewBucketResponse response = new PhotographyOrderOverviewBucketResponse();
         List<PhotographyOrderEntity> activeEntities = activeOrders(entities);
@@ -718,8 +829,12 @@ public class PhotographyOrderService {
         response.setOrderCount(entities.size());
         response.setShotCount((int) entities.stream().filter(entity -> STATUS_SHOT.equals(entity.getStatus())).count());
         response.setPendingCount((int) entities.stream().filter(entity -> STATUS_PENDING.equals(entity.getStatus())).count());
-        response.setTotalIncome(sumReceivedAmount(entities));
+        BigDecimal totalIncome = sumReceivedAmount(entities);
+        BigDecimal costAmount = costByKey.getOrDefault(key, BigDecimal.ZERO);
+        response.setTotalIncome(totalIncome);
         response.setContractAmount(sumAmount(activeEntities, PhotographyOrderEntity::getTotalAmount));
+        response.setCostAmount(costAmount);
+        response.setNetProfit(totalIncome.subtract(costAmount).setScale(2, RoundingMode.HALF_UP));
         response.setSelected(selected);
         response.setCurrentScope(currentScope);
         return response;

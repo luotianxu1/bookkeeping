@@ -16,6 +16,8 @@ public class PhotographyOrderOverviewSummaryResponse {
     private BigDecimal totalFinalAmount;
     private BigDecimal depositIncome;
     private BigDecimal finalIncome;
+    private BigDecimal totalCostAmount;
+    private BigDecimal netProfit;
     private BigDecimal pendingFinalAmount;
     private BigDecimal averageContractAmount;
 }

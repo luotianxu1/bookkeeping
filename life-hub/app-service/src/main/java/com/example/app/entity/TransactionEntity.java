@@ -39,6 +39,9 @@ public class TransactionEntity {
     @TableField(value = "category_id", updateStrategy = FieldStrategy.ALWAYS)
     private Long categoryId;
 
+    @TableField("is_photography_expense")
+    private Boolean photographyExpense;
+
     @TableField(value = "from_account_id", updateStrategy = FieldStrategy.ALWAYS)
     private Long fromAccountId;
 

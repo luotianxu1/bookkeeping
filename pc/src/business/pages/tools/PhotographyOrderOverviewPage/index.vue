@@ -24,6 +24,7 @@ import {
   amountTextClass,
   formatCurrency,
   isBucketWeekend,
+  netProfitClass,
   orderTypeLabel,
   receivedAmount,
   statusLabel,
@@ -58,6 +59,8 @@ const pageError = ref('')
 let requestSerial = 0
 
 const summary = computed(() => overview.value?.summary ?? null)
+const netProfitValue = computed(() => Number(summary.value?.netProfit ?? 0))
+const totalCostValue = computed(() => Number(summary.value?.totalCostAmount ?? 0))
 const orders = computed(() =>
   viewMode.value === 'calendar'
     ? calendarOrders.value
@@ -391,6 +394,14 @@ type OrderRow = (typeof orders.value)[number]
           label: '合同总额',
           value: formatCurrency(summary?.totalContractAmount),
         },
+        {
+          label: '摄影成本',
+          value: formatCurrency(totalCostValue),
+        },
+        {
+          label: '净利润',
+          value: formatCurrency(netProfitValue),
+        },
       ]"
     />
     <div class="desktop-columns">
@@ -457,6 +468,12 @@ type OrderRow = (typeof orders.value)[number]
                 <b :class="amountTextClass(bucket.contractAmount)">
                   {{ formatCurrency(bucket.contractAmount) }}
                 </b>
+                <span>
+                  净赚
+                  <b :class="netProfitClass(bucket.netProfit)">
+                    {{ formatCurrency(bucket.netProfit) }}
+                  </b>
+                </span>
               </div>
             </template>
           </el-button>

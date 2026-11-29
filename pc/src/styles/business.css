@@ -887,6 +887,9 @@
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
 }
+.business-content .bucket-card-metrics b.is-loss {
+  color: var(--el-color-success);
+}
 .business-content .is-outside {
   opacity: 0.35;
 }

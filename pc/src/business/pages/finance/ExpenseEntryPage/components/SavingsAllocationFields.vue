@@ -9,12 +9,13 @@ export interface SavingsAllocationDraft {
   goalId: number | null
   amount: string
 }
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: SavingsAllocationDraft[]
   goals: SavingsGoal[]
   label: string
   disabled?: boolean
-}>()
+  showOptional?: boolean
+}>(), { showOptional: true })
 const emit = defineEmits<{
   'update:modelValue': [value: SavingsAllocationDraft[]]
 }>()
@@ -60,7 +61,7 @@ function options(index: number) {
     class="pc-form-grid savings-allocation-fields"
   >
     <div class="allocation-heading">
-      <span>{{ label }}（可选）</span>
+      <span>{{ label }}{{ showOptional ? '（可选）' : '' }}</span>
       <el-button
         native-type="button"
         :disabled="disabled || !unused.length"

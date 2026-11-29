@@ -38,6 +38,9 @@ public class TransactionRequest {
     // 收支流水必填；转账流水为空
     private Long categoryId;
 
+    /** 支出流水可勾选：计入摄影订单总览成本；非支出流水强制为 false。 */
+    private Boolean photographyExpense;
+
     // 转出账户ID；转账流水必填
     private Long fromAccountId;
 

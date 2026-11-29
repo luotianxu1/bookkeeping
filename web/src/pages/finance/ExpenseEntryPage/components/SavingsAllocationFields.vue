@@ -4,7 +4,7 @@ import ExpenseInlineSelect from './ExpenseInlineSelect/index.vue'
 import type { SavingsGoal } from '@/api/modules/finance'
 
 export interface SavingsAllocationDraft { goalId: number | null; amount: string }
-const props = defineProps<{ modelValue: SavingsAllocationDraft[]; goals: SavingsGoal[]; label: string; disabled?: boolean }>()
+const props = withDefaults(defineProps<{ modelValue: SavingsAllocationDraft[]; goals: SavingsGoal[]; label: string; disabled?: boolean; showOptional?: boolean }>(), { showOptional: true })
 const emit = defineEmits<{ 'update:modelValue': [value: SavingsAllocationDraft[]] }>()
 const unused = computed(() => props.goals.filter(goal => !props.modelValue.some(row => row.goalId === goal.id)))
 function update(index: number, change: Partial<SavingsAllocationDraft>) {
@@ -21,7 +21,7 @@ function options(index: number) {
 
 <template>
   <div v-if="goals.length || modelValue.length" class="savings-allocation-fields">
-    <div class="allocation-heading"><span>{{ label }}（可选）</span><button type="button" :disabled="disabled || !unused.length" :aria-label="`添加${label}`" @click="add">＋ 添加</button></div>
+    <div class="allocation-heading"><span>{{ label }}{{ showOptional ? '（可选）' : '' }}</span><button type="button" :disabled="disabled || !unused.length" :aria-label="`添加${label}`" @click="add">＋ 添加</button></div>
     <div v-for="(row, index) in modelValue" :key="index" class="allocation-row">
       <ExpenseInlineSelect :model-value="row.goalId" :label="`${label} ${index + 1}`" :options="options(index)" :disabled="disabled" @update:model-value="update(index, { goalId: Number($event) })" />
       <input :value="row.amount" inputmode="decimal" placeholder="金额" :aria-label="`${label}金额 ${index + 1}`" :disabled="disabled" @input="update(index, { amount: ($event.target as HTMLInputElement).value })" />

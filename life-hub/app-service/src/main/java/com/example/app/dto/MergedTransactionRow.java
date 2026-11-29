@@ -31,6 +31,8 @@ public class MergedTransactionRow {
     /** 资金账户（仅 debt/human） */
     private Long fundingAccountId;
     private Long categoryId;
+    /** 仅 transaction 分支有值：支出流水上的摄影支出标记 */
+    private Boolean photographyExpense;
     /** 仅 transaction 分支有值 */
     private String transactionNo;
     /** 仅 transaction 分支有值；debt/human 的标题由服务层构建 */

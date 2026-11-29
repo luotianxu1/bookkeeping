@@ -25,6 +25,8 @@ export type Transaction = {
   /** 账户 ID。 */
   accountId?: number | null
   accountName?: string | null
+  /** 摄影支出标记。 */
+  photographyExpense?: boolean
   /** 原始备注。 */
   remark?: string | null
   /** 交易方向，用于决定金额颜色和符号含义。 */

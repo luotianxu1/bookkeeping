@@ -266,6 +266,7 @@ public class TransactionService {
         entity.setCurrencyCode(account.getCurrencyCode());
         entity.setAccountId(account.getId());
         entity.setCategoryId(category.getId());
+        entity.setPhotographyExpense(normalizePhotographyExpense(type, request.getPhotographyExpense()));
         entity.setTitle(buildTitle(request, category));
         entity.setRemark(request.getRemark());
         entity.setOccurredAt(request.getOccurredAt());
@@ -298,6 +299,7 @@ public class TransactionService {
         entity.setCurrencyCode(fromAccount.getCurrencyCode());
         entity.setFromAccountId(fromAccount.getId());
         entity.setToAccountId(toAccount.getId());
+        entity.setPhotographyExpense(false);
         entity.setTitle(buildTransferTitle(request, fromAccount, toAccount));
         entity.setRemark(request.getRemark());
         entity.setOccurredAt(request.getOccurredAt());
@@ -332,6 +334,7 @@ public class TransactionService {
             transaction.setCategoryId(null);
             transaction.setFromAccountId(fromAccount.getId());
             transaction.setToAccountId(toAccount.getId());
+            transaction.setPhotographyExpense(false);
             transaction.setTitle(buildTransferTitle(request, fromAccount, toAccount));
             transaction.setRemark(request.getRemark());
             transaction.setOccurredAt(request.getOccurredAt());
@@ -349,6 +352,7 @@ public class TransactionService {
         transaction.setCurrencyCode(account.getCurrencyCode());
         transaction.setAccountId(account.getId());
         transaction.setCategoryId(category.getId());
+        transaction.setPhotographyExpense(normalizePhotographyExpense(newType, request.getPhotographyExpense()));
         transaction.setFromAccountId(null);
         transaction.setToAccountId(null);
         transaction.setTitle(buildTitle(request, category));
@@ -436,6 +440,10 @@ public class TransactionService {
             return type;
         }
         throw new IllegalArgumentException("流水类型仅支持支出、收入或转账");
+    }
+
+    private boolean normalizePhotographyExpense(String type, Boolean value) {
+        return TYPE_EXPENSE.equals(type) && Boolean.TRUE.equals(value);
     }
 
     private AccountEntity requireTransferAccounts(TransactionRequest request) {
@@ -731,6 +739,7 @@ public class TransactionService {
         response.setRecoveryKind(row.getRecoveryKind());
         response.setReimbursementAmount(row.getReimbursementAmount());
         response.setCurrencyCode(row.getCurrencyCode());
+        response.setPhotographyExpense(Boolean.TRUE.equals(row.getPhotographyExpense()));
         response.setOccurredAt(row.getOccurredAt());
         response.setStatus(row.getStatus());
         response.setCreatedAt(row.getCreatedAt());
@@ -931,6 +940,7 @@ public class TransactionService {
         response.setCategoryName(category == null ? null : category.getName());
         response.setCategoryIcon(category == null ? null : category.getIcon());
         response.setCategoryColor(category == null ? null : category.getColor());
+        response.setPhotographyExpense(Boolean.TRUE.equals(entity.getPhotographyExpense()));
         response.setFromAccountId(entity.getFromAccountId());
         response.setFromAccountName(fromAccount == null ? null : fromAccount.getName());
         response.setToAccountId(entity.getToAccountId());

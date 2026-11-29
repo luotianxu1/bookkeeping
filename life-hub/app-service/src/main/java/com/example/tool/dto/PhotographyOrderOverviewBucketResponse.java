@@ -17,6 +17,8 @@ public class PhotographyOrderOverviewBucketResponse {
     private Integer pendingCount;
     private BigDecimal totalIncome;
     private BigDecimal contractAmount;
+    private BigDecimal costAmount;
+    private BigDecimal netProfit;
     private Boolean selected;
     private Boolean currentScope;
 }

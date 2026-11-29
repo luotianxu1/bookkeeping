@@ -158,6 +158,7 @@ export type PhotographyOrderType =
   | 'wedding'
   | 'marriage_registration'
   | 'graduation'
+  | 'interactive_camera'
 
 export interface PhotographyOrder {
   id: number
@@ -224,6 +225,8 @@ export interface PhotographyOrderOverviewSummary {
   totalFinalAmount: number
   depositIncome: number
   finalIncome: number
+  totalCostAmount: number
+  netProfit: number
   pendingFinalAmount: number
   averageContractAmount: number
 }
@@ -236,6 +239,8 @@ export interface PhotographyOrderOverviewTrendPoint {
   pendingCount: number
   totalIncome: number
   contractAmount: number
+  costAmount: number
+  netProfit: number
 }
 
 export interface PhotographyOrderOverviewTypeStat {
@@ -257,6 +262,8 @@ export interface PhotographyOrderOverviewBucket {
   pendingCount: number
   totalIncome: number
   contractAmount: number
+  costAmount: number
+  netProfit: number
   selected: boolean
   currentScope: boolean
 }

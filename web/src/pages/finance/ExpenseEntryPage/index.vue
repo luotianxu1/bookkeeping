@@ -87,6 +87,8 @@ const accountSelectOptions = computed<ExpenseInlineSelectOption[]>(() => (
 ))
 const entryTime = ref(formatDateTimeLocal(new Date()))
 const note = ref('')
+const photographyExpense = ref(false)
+const showMore = ref(false)
 const amountInput = ref('0.00')
 const loading = ref(true)
 const formReady = ref(false)
@@ -339,6 +341,7 @@ async function saveTransaction() {
       currencyCode: selectedAccount.value?.currencyCode ?? 'CNY',
       accountId: accountId.value,
       categoryId: activeCategoryId.value,
+      photographyExpense: transactionType.value === 'expense' ? photographyExpense.value : false,
       title: note.value.trim() || selectedCategory.value?.name,
       remark: note.value.trim() || null,
       occurredAt: entryTime.value,
@@ -353,6 +356,7 @@ async function saveTransaction() {
       submission.reset()
       amountInput.value = '0.00'
       note.value = ''
+      photographyExpense.value = false
       outgoingAllocations.value = []; incomingAllocations.value = []
       showFeedback('新增成功', 'success')
       await Promise.all([loadCashAccounts(), loadSavingsGoals()])
@@ -495,6 +499,8 @@ function applyEditingFormValues() {
   }
 
   note.value = parseRouteText(route.query.remark) ?? ''
+  photographyExpense.value = parseRouteText(route.query.photographyExpense) === 'true'
+  showMore.value = photographyExpense.value
 }
 
 function parseRouteText(value: unknown) {
@@ -546,6 +552,7 @@ function syncActiveLeafCategory(parentId: number, preferredCategoryId: number | 
 
     <PageHeader :title="isEditing ? '修改记录' : '记一笔'" :back-to="backTo" back-label="返回上一页" />
 
+    <div class="expense-scroll-area">
     <SegmentedControl v-model="entryType" :options="entryTypeOptions" label="记账类型切换" />
 
     <section class="expense-amount-card" aria-label="金额">
@@ -613,8 +620,7 @@ function syncActiveLeafCategory(parentId: number, preferredCategoryId: number | 
         />
       </div>
       <p v-if="currentReserved > 0" class="expense-reservation-hint">当前可用 {{ formatAccountBalance(currentAvailable) }} · 目标预留 {{ formatAccountBalance(currentReserved) }}</p>
-      <SavingsAllocationFields v-if="entryType === '收入'" v-model="incomingAllocations" :goals="eligibleIncomingGoals" label="计入储蓄目标" :disabled="loading || saving" />
-      <SavingsAllocationFields v-else v-model="outgoingAllocations" :goals="eligibleOutgoingGoals" label="扣减储蓄目标" :disabled="loading || saving" />
+      <SavingsAllocationFields v-if="entryType === '收入'" v-model="incomingAllocations" :goals="eligibleIncomingGoals" label="计入储蓄目标" :show-optional="false" :disabled="loading || saving" />
       <div class="expense-divider"></div>
       <div class="expense-info-row">
         <span>时间</span>
@@ -635,6 +641,21 @@ function syncActiveLeafCategory(parentId: number, preferredCategoryId: number | 
           aria-label="输入备注"
         />
       </label>
+      <div v-if="entryType === '支出' && showMore" class="expense-more-fields">
+        <label class="expense-info-row expense-photography-row">
+          <span>摄影支出</span>
+          <input
+            v-model="photographyExpense"
+            type="checkbox"
+            class="expense-photography-checkbox"
+            aria-label="标记为摄影支出"
+          />
+        </label>
+        <SavingsAllocationFields v-model="outgoingAllocations" :goals="eligibleOutgoingGoals" label="扣减储蓄目标" :show-optional="false" :disabled="loading || saving" />
+      </div>
+      <button v-if="entryType === '支出'" type="button" class="expense-more-button" @click="showMore = !showMore">
+        {{ showMore ? '收起' : '更多' }}
+      </button>
     </section>
 
     <section v-else class="expense-detail-card transfer-detail-card" aria-label="转账详情">
@@ -661,8 +682,8 @@ function syncActiveLeafCategory(parentId: number, preferredCategoryId: number | 
           :disabled="loading || accountSelectOptions.length === 0"
         />
       </div>
-      <SavingsAllocationFields v-model="outgoingAllocations" :goals="eligibleOutgoingGoals" label="转出扣减目标" :disabled="loading || saving" />
-      <SavingsAllocationFields v-model="incomingAllocations" :goals="eligibleIncomingGoals" label="转入计入目标" :disabled="loading || saving" />
+      <SavingsAllocationFields v-model="outgoingAllocations" :goals="eligibleOutgoingGoals" label="转出扣减目标" :show-optional="false" :disabled="loading || saving" />
+      <SavingsAllocationFields v-model="incomingAllocations" :goals="eligibleIncomingGoals" label="转入计入目标" :show-optional="false" :disabled="loading || saving" />
       <div class="expense-divider"></div>
       <div class="expense-info-row">
         <span>时间</span>
@@ -684,6 +705,7 @@ function syncActiveLeafCategory(parentId: number, preferredCategoryId: number | 
         />
       </label>
     </section>
+    </div>
 
     <section class="expense-keypad" aria-label="数字键盘">
       <div v-for="(row, rowIndex) in keypadRows" :key="`row-${rowIndex}`" class="expense-keypad-row">

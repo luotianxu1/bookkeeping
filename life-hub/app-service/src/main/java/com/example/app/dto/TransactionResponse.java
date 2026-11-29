@@ -26,6 +26,8 @@ public class TransactionResponse {
     private String categoryName;
     private String categoryIcon;
     private String categoryColor;
+    /** 支出流水上的摄影支出标记，用于摄影订单总览成本统计。 */
+    private Boolean photographyExpense;
     // 转账流水专用：转出/转入账户
     private Long fromAccountId;
     private String fromAccountName;

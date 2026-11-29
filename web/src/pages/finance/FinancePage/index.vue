@@ -75,6 +75,7 @@ function openEditTransaction(transaction: DayTransaction) {
       amount: String(transaction.rawAmount ?? 0),
       accountId: String(transaction.accountId),
       categoryId: String(transaction.categoryId),
+      photographyExpense: transaction.photographyExpense ? 'true' : 'false',
       occurredAt: transaction.occurredAt,
       remark: transaction.remark ?? '',
       redirect: '/finance',

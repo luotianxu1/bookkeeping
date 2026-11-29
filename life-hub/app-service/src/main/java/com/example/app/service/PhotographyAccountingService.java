@@ -32,6 +32,7 @@ public class PhotographyAccountingService {
     private static final String CATEGORY_TYPE_INCOME = "income";
     private static final String PHOTOGRAPHY_CATEGORY_NAME = "摄影收入";
     private static final String TYPE_INCOME = "income";
+    private static final String TYPE_EXPENSE = "expense";
     private static final String STATUS_NORMAL = "normal";
     private static final String STATUS_VOIDED = "voided";
     private static final String DEFAULT_CURRENCY_CODE = "CNY";
@@ -136,6 +137,38 @@ public class PhotographyAccountingService {
             .eq(TransactionEntity::getId, transactionId)
             .set(TransactionEntity::getStatus, STATUS_VOIDED));
         return new VoidIncomeResult(transaction.getAccountId(), transaction.getAmount());
+    }
+
+    public record PhotographyCostView(
+        Long id,
+        BigDecimal amount,
+        LocalDateTime occurredAt,
+        Long accountId,
+        String remark
+    ) {
+    }
+
+    /** 查询指定周期内手动勾选为摄影支出的成本流水（与分类无关） */
+    public List<PhotographyCostView> listPhotographyCosts(Long userId, LocalDateTime start, LocalDateTime end) {
+        if (userId == null) {
+            return List.of();
+        }
+        return transactionMapper.selectList(new LambdaQueryWrapper<TransactionEntity>()
+            .eq(TransactionEntity::getUserId, userId)
+            .eq(TransactionEntity::getPhotographyExpense, true)
+            .eq(TransactionEntity::getType, TYPE_EXPENSE)
+            .eq(TransactionEntity::getStatus, STATUS_NORMAL)
+            .ge(start != null, TransactionEntity::getOccurredAt, start)
+            .lt(end != null, TransactionEntity::getOccurredAt, end)
+            .orderByAsc(TransactionEntity::getOccurredAt))
+            .stream()
+            .map(transaction -> new PhotographyCostView(
+                transaction.getId(),
+                transaction.getAmount(),
+                transaction.getOccurredAt(),
+                transaction.getAccountId(),
+                transaction.getRemark()))
+            .toList();
     }
 
     private CategoryEntity ensurePhotographyIncomeCategory(Long userId) {
