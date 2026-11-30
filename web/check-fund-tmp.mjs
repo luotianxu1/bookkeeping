@@ -1,0 +1,11 @@
+import { chromium } from '@playwright/test'
+const browser = await chromium.launch({ headless: true })
+const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
+const page = await context.newPage()
+page.on('response', r => { if (r.url().includes('/positions/55')) console.log('API:', r.status(), r.url()) })
+await page.goto('http://localhost:5173/finance/accounts/investment/detail?positionId=55', { waitUntil: 'networkidle', timeout: 30000 })
+await page.waitForTimeout(1500)
+console.log('URL:', page.url())
+console.log('BODY:', (await page.locator('body').innerText()).slice(0, 3000))
+await page.screenshot({ path: '/tmp/fund-detail.png', fullPage: true })
+await browser.close()

@@ -31,7 +31,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -120,7 +119,6 @@ public class InvestmentFundProfitService {
     private static final String CLOSED_STATUS = "closed";
     private static final String INVESTMENT_ACCOUNT_TYPE_CODE = "investment";
     private static final String FUND_PRODUCT_TYPE = "fund";
-    private static final LocalTime FUND_PROFIT_SYNC_READY_TIME = LocalTime.of(21, 30);
     private static final DateTimeFormatter FUND_ESTIMATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final DateTimeFormatter FUND_ESTIMATE_TIME_WITH_SECOND_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -324,9 +322,7 @@ public class InvestmentFundProfitService {
         Map<Long, NavigableMap<LocalDate, BigDecimal>> priceHistoryByProductId = positions.isEmpty()
             ? Collections.emptyMap()
             : priceHistoryService.loadPriceHistoryByProduct(products.keySet());
-        LocalDate latestDate = resolveFundProfitDisplayLatestDate(
-            resolveFundProfitLatestDate(positions, priceHistoryByProductId)
-        );
+        LocalDate latestDate = resolveFundProfitLatestDate(priceHistoryByProductId);
         LocalDate earliestDate = resolveFundProfitEarliestDate(positions, transactionsByPositionId, priceHistoryByProductId, latestDate);
         LocalDateTime lastSyncedAt = positions.stream()
             .map(InvestmentPositionEntity::getLastSyncedAt)
@@ -346,16 +342,11 @@ public class InvestmentFundProfitService {
         );
     }
 
+    /** 以净值归属日为准：只取价格历史里最新的净值日期，抓取时刻（lastSyncedAt）不代表净值已发布。 */
     private LocalDate resolveFundProfitLatestDate(
-        List<InvestmentPositionEntity> positions,
         Map<Long, NavigableMap<LocalDate, BigDecimal>> priceHistoryByProductId
     ) {
-        LocalDate latestDate = positions.stream()
-            .map(InvestmentPositionEntity::getLastSyncedAt)
-            .filter(item -> item != null)
-            .map(LocalDateTime::toLocalDate)
-            .max(LocalDate::compareTo)
-            .orElse(null);
+        LocalDate latestDate = null;
         for (NavigableMap<LocalDate, BigDecimal> history : priceHistoryByProductId.values()) {
             if (history == null || history.isEmpty()) {
                 continue;
@@ -366,16 +357,6 @@ public class InvestmentFundProfitService {
             }
         }
         return latestDate == null ? LocalDate.now() : latestDate;
-    }
-
-    private LocalDate resolveFundProfitDisplayLatestDate(LocalDate latestDate) {
-        LocalDate normalizedLatestDate = latestDate == null ? LocalDate.now() : latestDate;
-        if (!normalizedLatestDate.equals(LocalDate.now())) {
-            return normalizedLatestDate;
-        }
-        return LocalTime.now().isBefore(FUND_PROFIT_SYNC_READY_TIME)
-            ? normalizedLatestDate.minusDays(1)
-            : normalizedLatestDate;
     }
 
     private LocalDate resolveFundProfitEarliestDate(
@@ -545,7 +526,7 @@ public class InvestmentFundProfitService {
             base = endValue;
         }
 
-        if (shouldUseStoredTodayProfit(position, startDate, endDate)) {
+        if (shouldUseStoredTodayProfit(startDate, endDate, priceHistory)) {
             return new PositionPeriodProfit(
                 startValue,
                 endValue,
@@ -572,17 +553,23 @@ public class InvestmentFundProfitService {
         );
     }
 
+    /**
+     * "今日"快捷项是否直接采用持仓存储的 dayProfit。
+     * 以净值归属日为准：区间起止同为今天，且该产品最新净值归属日为今天，
+     * 才说明当日盈亏已真正发布；抓取时刻与 21:30 门槛不再作为依据。
+     */
     private boolean shouldUseStoredTodayProfit(
-        InvestmentPositionEntity position,
         LocalDate startDate,
-        LocalDate endDate
+        LocalDate endDate,
+        NavigableMap<LocalDate, BigDecimal> priceHistory
     ) {
-        return position != null
-            && startDate != null
+        return startDate != null
             && endDate != null
             && startDate.equals(endDate)
             && LocalDate.now().equals(endDate)
-            && hasTodayDayProfit(position);
+            && priceHistory != null
+            && !priceHistory.isEmpty()
+            && LocalDate.now().equals(priceHistory.lastKey());
     }
 
     private FundProfitAggregate aggregateFundProfit(Iterable<PositionPeriodProfit> profits) {
@@ -652,7 +639,7 @@ public class InvestmentFundProfitService {
             .reduce(BigDecimal.ZERO, BigDecimal::add)
             .setScale(2, RoundingMode.HALF_UP);
         BigDecimal totalProfit = sum(context.positions(), InvestmentPositionEntity::getCumulativeProfit);
-        boolean todayProfitAvailable = hasTodayFundProfitData(context.positions(), context.latestDate());
+        boolean todayProfitAvailable = hasTodayFundProfitData(context);
 
         response.setHoldingAmount(holdingAmount);
         response.setInvestedAmount(investedAmount);
@@ -962,11 +949,16 @@ public class InvestmentFundProfitService {
         return YearMonth.from(period.startDate()).toString();
     }
 
-    private boolean hasTodayDayProfit(InvestmentPositionEntity position) {
-        return position != null
-            && position.getLastSyncedAt() != null
-            && LocalDate.now().equals(position.getLastSyncedAt().toLocalDate())
-            && !position.getLastSyncedAt().toLocalTime().isBefore(FUND_PROFIT_SYNC_READY_TIME);
+    /** 单只基金当日盈亏是否已发布：以该产品最新净值归属日为准，不再看抓取时刻。 */
+    private boolean hasTodayDayProfit(
+        InvestmentPositionEntity position,
+        Map<Long, NavigableMap<LocalDate, BigDecimal>> priceHistoryByProductId
+    ) {
+        if (position == null || position.getProductId() == null) {
+            return false;
+        }
+        NavigableMap<LocalDate, BigDecimal> history = priceHistoryByProductId.get(position.getProductId());
+        return history != null && !history.isEmpty() && LocalDate.now().equals(history.lastKey());
     }
 
     /** 单持仓累计收益率分母：优先累计投入，未回填的历史数据回退持仓成本。 */
@@ -975,15 +967,15 @@ public class InvestmentFundProfitService {
     }
 
 
-    private boolean hasTodayFundProfitData(List<InvestmentPositionEntity> positions, LocalDate latestDate) {
+    private boolean hasTodayFundProfitData(FundProfitPageContext context) {
         // closed 持仓不再同步行情，今日数据可见性只看仍有持仓的基金
-        List<InvestmentPositionEntity> holdingPositions = positions.stream()
+        List<InvestmentPositionEntity> holdingPositions = context.positions().stream()
             .filter(position -> defaultZero(position.getHoldingQuantity()).compareTo(BigDecimal.ZERO) > 0)
             .toList();
-        return latestDate != null
-            && LocalDate.now().equals(latestDate)
+        return LocalDate.now().equals(context.latestDate())
             && !holdingPositions.isEmpty()
-            && holdingPositions.stream().allMatch(this::hasTodayDayProfit);
+            && holdingPositions.stream()
+                .allMatch(position -> hasTodayDayProfit(position, context.priceHistoryByProductId()));
     }
 
     private List<AccountEntity> listActiveAccountsByTypeCode(Long userId, Long accountId, String accountTypeCode) {
