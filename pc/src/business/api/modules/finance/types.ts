@@ -997,6 +997,8 @@ export interface InvestmentPosition {
   quoteDate?: string | null
   /** 最新行情快照落库时间 */
   quoteTime?: string | null
+  /** 行情/净值是否已跟上结算节奏（普通基金=今日净值，QDII=T+2），后端按交易日历计算 */
+  quoteUpToDate?: boolean | null
   hasRecentDividendPlan?: boolean | null
   recentDividendStatus?: string | null
   recentDividendDate?: string | null

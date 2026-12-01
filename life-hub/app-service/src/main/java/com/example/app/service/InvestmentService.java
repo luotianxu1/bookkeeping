@@ -1209,8 +1209,9 @@ public class InvestmentService {
     }
 
     /**
-     * 校验活跃基金持仓的净值是否已覆盖今日：仅交易日判定（市场日历），逐产品取最新净值日期。
-     * 夜间 21:30 主同步与后续补抓任务据此判断新浪通道当日净值是否已发布。
+     * 校验活跃基金持仓的净值是否已跟上各自结算节奏：仅交易日判定（市场日历），逐产品取最新净值日期。
+     * 普通基金要求覆盖今天，QDII 按 T+2 只要求两个交易日前——夜间不再对 QDII 反复补抓
+     * （其当日净值本就未发布，重跑也抓不到）。夜间 21:30 主同步与后续补抓任务据此判断是否重跑。
      */
     public boolean hasStaleFundNavForToday() {
         LocalDate today = LocalDate.now();
@@ -1221,14 +1222,16 @@ public class InvestmentService {
         if (fundProducts.isEmpty()) {
             return false;
         }
-        for (Long productId : fundProducts.keySet()) {
+        for (Map.Entry<Long, InvestmentProductEntity> entry : fundProducts.entrySet()) {
+            InvestmentProductEntity product = entry.getValue();
+            LocalDate expectedNavDate = FundSettlementRules.expectedLatestNavDate(product, marketCalendarService, today);
             InvestmentPriceQuoteEntity row = priceQuoteMapper.selectOne(new QueryWrapper<InvestmentPriceQuoteEntity>()
                 .select("MAX(quote_date) AS quote_date")
-                .eq("product_id", productId));
+                .eq("product_id", entry.getKey()));
             LocalDate latestQuoteDate = row == null ? null : row.getQuoteDate();
-            if (latestQuoteDate == null || latestQuoteDate.isBefore(today)) {
-                log.warn("基金净值未覆盖今日，数据源当日净值可能尚未发布：productId={}, latestQuoteDate={}, today={}",
-                    productId, latestQuoteDate, today);
+            if (latestQuoteDate == null || latestQuoteDate.isBefore(expectedNavDate)) {
+                log.warn("基金净值未跟上结算节奏，数据源净值可能尚未发布：productId={}, isQdii={}, expectedNavDate={}, latestQuoteDate={}, today={}",
+                    entry.getKey(), FundSettlementRules.isQdiiFund(product), expectedNavDate, latestQuoteDate, today);
                 return true;
             }
         }
@@ -3035,12 +3038,12 @@ public class InvestmentService {
         InvestmentPriceQuoteEntity latestQuote = entity.getProductId() == null
             ? null
             : quoteSyncService.findLatestQuoteByProductId(entity.getProductId());
-        // 当日盈亏可见 = 盈亏确按今天计算 && 基金最新净值归属日期为今天；
-        // 同步任务跑过不代表当日净值已发布（数据源常滞后），不能把最近一次（可能是昨日）净值涨跌当作今日盈亏。
-        boolean dayProfitVisible = hasTodayDayProfit(entity)
-            && (product == null
-                || !FUND_PRODUCT_TYPE.equals(product.getProductType())
-                || hasTodayQuote(latestQuote));
+        // 当日盈亏可见 = 盈亏确按今天计算，且最新净值已跟上该基金的结算节奏
+        // （普通基金=今日净值；QDII 受海外市场时差与 T+2 结算影响，最新可得净值抓到即视为已更新）。
+        boolean fund = product != null && FUND_PRODUCT_TYPE.equals(product.getProductType());
+        boolean dayProfitVisible = fund
+            ? isFundQuoteUpToDate(entity, product, latestQuote)
+            : hasTodayDayProfit(entity);
         response.setId(entity.getId());
         response.setUserId(entity.getUserId());
         response.setAccountId(entity.getAccountId());
@@ -3063,6 +3066,8 @@ public class InvestmentService {
         response.setMarketValue(entity.getMarketValue());
         response.setDayProfit(dayProfitVisible ? entity.getDayProfit() : null);
         response.setDayProfitRate(dayProfitVisible ? entity.getDayProfitRate() : null);
+        // 行情/净值是否已跟上结算节奏（后端按交易日历与产品类型计算，前端直接消费）
+        response.setQuoteUpToDate(dayProfitVisible);
         response.setHoldingProfit(entity.getHoldingProfit());
         response.setHoldingProfitRate(entity.getHoldingProfitRate());
         response.setCumulativeProfit(entity.getCumulativeProfit());
@@ -4141,14 +4146,31 @@ public class InvestmentService {
             && !position.getLastSyncedAt().toLocalTime().isBefore(FUND_PROFIT_SYNC_READY_TIME);
     }
 
-    /** 最新行情/净值快照的归属日期是否为今天。 */
-    private boolean hasTodayQuote(InvestmentPriceQuoteEntity latestQuote) {
-        return latestQuote != null && LocalDate.now().equals(latestQuote.getQuoteDate());
+    /** 最新净值快照是否已跟上该基金的结算节奏：普通基金要求归属日为今天，QDII 按 T+2 只要求两个交易日前。 */
+    private boolean hasUpToDateQuote(InvestmentPriceQuoteEntity latestQuote, InvestmentProductEntity product) {
+        return latestQuote != null && !latestQuote.getQuoteDate()
+            .isBefore(FundSettlementRules.expectedLatestNavDate(product, marketCalendarService, LocalDate.now()));
     }
 
     /**
-     * 持仓当日盈亏是否可计入汇总：基金要求最新净值归属日期为今天，
-     * 避免把昨日净值涨跌混入"今日盈亏"；其他类型沿用同步时间判断。
+     * 基金当日盈亏可见：抓取发生在今天，且最新净值已跟上其结算节奏。
+     * 不再保留 21:30 抓取门槛——净值归属日校验已保证盈亏确按最新可得净值计算，
+     * QDII 的净值在早晨结算同步抓到时即应可见。
+     */
+    private boolean isFundQuoteUpToDate(
+        InvestmentPositionEntity position,
+        InvestmentProductEntity product,
+        InvestmentPriceQuoteEntity latestQuote
+    ) {
+        return position.getLastSyncedAt() != null
+            && LocalDate.now().equals(position.getLastSyncedAt().toLocalDate())
+            && hasUpToDateQuote(latestQuote, product);
+    }
+
+    /**
+     * 持仓当日盈亏是否可计入汇总：基金要求最新净值已跟上其结算节奏
+     * （普通基金=今天，QDII=T+2 两个交易日前），避免把明显过期的净值涨跌混入"今日盈亏"；
+     * 其他类型沿用同步时间判断。
      */
     private boolean isDayProfitUpToDate(
         InvestmentPositionEntity position,
@@ -4161,7 +4183,9 @@ public class InvestmentService {
         if (product == null || !FUND_PRODUCT_TYPE.equals(product.getProductType())) {
             return true;
         }
-        return latestQuoteDates != null && LocalDate.now().equals(latestQuoteDates.get(position.getProductId()));
+        LocalDate latestQuoteDate = latestQuoteDates == null ? null : latestQuoteDates.get(position.getProductId());
+        return latestQuoteDate != null && !latestQuoteDate.isBefore(
+            FundSettlementRules.expectedLatestNavDate(product, marketCalendarService, LocalDate.now()));
     }
 
     private Map<Long, InvestmentProductEntity> loadProductsByIds(Collection<Long> productIds) {

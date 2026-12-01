@@ -14,8 +14,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * 基金/报价聚合服务：为 app-service 投资模块提供统一数据通道，
  * 并为后续 market-service 基金功能提供底座。
  *
- * <p>数据源：新浪（估值/概况/费率/股票分红）+ howbuy（净值历史）+ 腾讯（搜索/A股快照）
- * + 东财（仅基金分红历史，独家数据）。对外字段与 app-service 原消费口径保持兼容。</p>
+ * <p>数据源：东财（最新净值，披露更早）+ 新浪（净值历史深度/估值/概况/费率/股票分红）
+ * + 腾讯（搜索/A股快照）+ 东财（基金分红历史，独家数据）。
+ * 对外字段与 app-service 原消费口径保持兼容。</p>
  */
 @Service
 public class FundDataService {
@@ -50,13 +51,38 @@ public class FundDataService {
         });
     }
 
-    /** 基金净值历史（新浪官方开放接口，倒序；近4年窗口，日频） */
+    /** 基金净值历史（新浪深度历史 + 东财最新净值补齐，倒序；近6年窗口，日频） */
     public Map<String, Object> fundNavHistory(String code) {
-        List<Map<String, Object>> items = navItems(code);
+        List<Map<String, Object>> items = navHistoryMerged(code);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("matched", items != null && !items.isEmpty());
         out.put("items", items == null ? List.of() : items);
         return out;
+    }
+
+    /**
+     * 净值历史合并：新浪深度历史为主（长周期、成本可控），
+     * 将东财中日期更新的净值补到头部，避免新浪披露滞后导致历史尾部缺当日净值。
+     */
+    private List<Map<String, Object>> navHistoryMerged(String code) {
+        List<Map<String, Object>> deep = navItemsDeep(code);
+        List<Map<String, Object>> recent = navItems(code);
+        if (deep == null || deep.isEmpty()) {
+            return recent;
+        }
+        if (recent == null || recent.isEmpty()) {
+            return deep;
+        }
+        String deepLatest = str(deep.get(0), "date");
+        List<Map<String, Object>> merged = new ArrayList<>();
+        for (Map<String, Object> item : recent) {
+            String date = str(item, "date");
+            if (deepLatest != null && date != null && date.compareTo(deepLatest) > 0) {
+                merged.add(item);
+            }
+        }
+        merged.addAll(deep);
+        return merged;
     }
 
     /** 基金阶段涨幅（东财 FundMNPeriodIncrease 兼容口径）：rows:[{title,syl}]，title=Y/3Y/6Y/1N/2N/3N/5N */
@@ -92,6 +118,19 @@ public class FundDataService {
     }
 
     // ---------- 组装 ----------
+
+    /**
+     * 基金分类（东财 FTYPE 实际值）：监管备案的真实分类，跨境基金（QDII/海外）据此按
+     * T+2 结算节奏判定。分类基本不变，缓存 24h；失败回退新浪 profile 标注。
+     */
+    private String fundType(String code, Map<String, Object> profile) {
+        try {
+            return cached("ftype:" + code, 24 * 60 * 60_000L,
+                () -> EastmoneyFundInfoClient.fetch(code).get("fundType"));
+        } catch (Exception e) {
+            return str(profile, "fundType");
+        }
+    }
 
     private Map<String, Object> assembleFundBase(String code) {
         Map<String, Object> profile = safe(() -> SinaFundClient.fundProfile(code));
@@ -129,7 +168,7 @@ public class FundDataService {
         datas.put("LJJZ", accNav);
         datas.put("SGZT", profile != null ? profile.get("purchaseStatus") : null);
         datas.put("SHZT", profile != null ? profile.get("redeemStatus") : null);
-        datas.put("FTYPE", profile != null ? profile.get("fundType") : null);
+        datas.put("FTYPE", fundType(code, profile));
         datas.put("JJGS", profile != null ? profile.get("company") : null);
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -175,12 +214,25 @@ public class FundDataService {
         return out;
     }
 
-    /** 净值历史容错获取（base/estimate/nav-history 共用一次缓存，缓存值为列表本身） */
+    /**
+     * 近期净值获取（base/estimate/nav-history 共用缓存）。
+     * 东财优先：当日净值披露普遍早于新浪，先取东财最近 20 条；失败或空则降级新浪。
+     * 长周期历史由 navItemsDeep 单独处理，不走这里。
+     */
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> navItems(String code) {
         try {
-            return cached("nav:" + code, 30 * 60_000L,
-                () -> SinaNavHistoryClient.fetch(code, LocalDate.now().minusYears(4), 3));
+            return cached("nav:" + code, 30 * 60_000L, () -> {
+                try {
+                    List<Map<String, Object>> eastmoney = EastmoneyNavClient.fetch(code, 1);
+                    if (eastmoney != null && !eastmoney.isEmpty()) {
+                        return eastmoney;
+                    }
+                } catch (Exception e) {
+                    // 东财失败降级新浪，不影响主流程
+                }
+                return SinaNavHistoryClient.fetch(code, LocalDate.now().minusYears(4), 3);
+            });
         } catch (Exception e) {
             return null;
         }

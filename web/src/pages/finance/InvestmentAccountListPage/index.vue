@@ -386,11 +386,14 @@ function formatSignedCurrency(value: number) {
   return `${sign}¥${formatAmount(value)}`
 }
 
-// 基金当日净值是否待更新：以净值归属日期（quoteDate）为准，不是今天说明当日净值尚未发布，
-// 不能把最近一次（可能是昨日）净值涨跌当作今日盈亏。
+// 基金当日净值是否待更新：优先用后端按交易日历与结算节奏算出的 quoteUpToDate
+// （普通基金=今日净值，QDII 按 T+2 只要求两个交易日前）；字段缺失时回退本地日期比对。
 function isFundQuoteStale(position: InvestmentPosition) {
   if (position.productType !== 'fund' || position.subscriptionStatus === 'pending') {
     return false
+  }
+  if (position.quoteUpToDate === true || position.quoteUpToDate === false) {
+    return !position.quoteUpToDate
   }
   const quoteDate = position.quoteDate?.trim()
   return !quoteDate || quoteDate.slice(0, 10) !== formatTodayIsoDate()

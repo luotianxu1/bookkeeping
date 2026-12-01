@@ -165,7 +165,11 @@ const showTodayMetrics = computed(() => {
   if (currentPosition.value?.subscriptionStatus === 'pending') {
     return false
   }
-  // 以净值归属日期为准：同步任务跑过不代表当日净值已发布（数据源常滞后）
+  // 优先用后端按交易日历与结算节奏算出的 quoteUpToDate（普通基金=今日净值，QDII=T+2）；
+  // 字段缺失时回退净值归属日期判断：同步任务跑过不代表当日净值已发布（数据源常滞后）
+  if (currentPosition.value?.quoteUpToDate === true || currentPosition.value?.quoteUpToDate === false) {
+    return currentPosition.value.quoteUpToDate
+  }
   return isTodayMarketData(currentPosition.value?.quoteDate ?? currentPosition.value?.lastSyncedAt)
 })
 const displayUpdatedAt = computed(() => {

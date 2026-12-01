@@ -6,6 +6,7 @@ import com.example.app.entity.InvestmentPositionEntity;
 import com.example.app.entity.InvestmentPriceQuoteEntity;
 import com.example.app.entity.InvestmentProductEntity;
 import com.example.app.mapper.InvestmentPriceQuoteMapper;
+import com.example.app.mapper.InvestmentProductMapper;
 import com.example.common.util.KeyedTtlCache;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -48,17 +49,20 @@ public class InvestmentQuoteSyncService {
         new KeyedTtlCache<>(30_000L, 60_000L, 512);
 
     private final InvestmentPriceQuoteMapper priceQuoteMapper;
+    private final InvestmentProductMapper productMapper;
     private final MarketQuoteClient marketQuoteClient;
     private final MarketCalendarService marketCalendarService;
     private final ObjectMapper objectMapper;
 
     public InvestmentQuoteSyncService(
         InvestmentPriceQuoteMapper priceQuoteMapper,
+        InvestmentProductMapper productMapper,
         MarketQuoteClient marketQuoteClient,
         MarketCalendarService marketCalendarService,
         ObjectMapper objectMapper
     ) {
         this.priceQuoteMapper = priceQuoteMapper;
+        this.productMapper = productMapper;
         this.marketQuoteClient = marketQuoteClient;
         this.marketCalendarService = marketCalendarService;
         this.objectMapper = objectMapper;
@@ -112,6 +116,7 @@ public class InvestmentQuoteSyncService {
         }
 
         JsonNode baseInfo = fetchFundBaseInfo(product.getSymbol()).path("Datas");
+        syncFundType(product, baseInfo);
         BigDecimal latestPrice = safeDecimal(baseInfo.path("DWJZ").asText(null));
         LocalDate quoteDate = safeDate(baseInfo.path("FSRQ").asText(null));
         if (latestPrice == null || quoteDate == null) {
@@ -457,6 +462,29 @@ public class InvestmentQuoteSyncService {
             : rate(changeAmount, preClosePrice);
 
         saveFundQuote(product.getId(), existingQuote, quoteDate, syncedAt, latestPrice, preClosePrice, changeAmount, normalizedChangeRate);
+    }
+
+    /**
+     * 基金分类回写：把行情中心的 FTYPE 实际值（东财监管备案分类）落到产品表，
+     * 供结算节奏判定使用。分类基本恒定，仅在变化时写库。
+     */
+    private void syncFundType(InvestmentProductEntity product, JsonNode baseInfo) {
+        if (product == null || product.getId() == null) {
+            return;
+        }
+        String fundType = baseInfo.path("FTYPE").asText(null);
+        if (fundType == null || fundType.isBlank() || "--".equals(fundType)) {
+            return;
+        }
+        if (Objects.equals(fundType, product.getFundType())) {
+            return;
+        }
+        product.setFundType(fundType);
+        InvestmentProductEntity update = new InvestmentProductEntity();
+        update.setId(product.getId());
+        update.setFundType(fundType);
+        productMapper.updateById(update);
+        log.info("基金分类同步：symbol={} fundType={}", product.getSymbol(), fundType);
     }
 
     // ---------- 行情中心网关 ----------

@@ -43,6 +43,8 @@ public class InvestmentPositionResponse {
     private LocalDate quoteDate;
     /** 最新行情快照的落库时间，即该净值在本系统可用的时刻 */
     private LocalDateTime quoteTime;
+    /** 行情/净值是否已跟上该产品的结算节奏（普通基金=今日净值，QDII=T+2 两个交易日前），前端据此展示"待更新" */
+    private Boolean quoteUpToDate;
     private Boolean hasRecentDividendPlan;
     private String recentDividendStatus;
     private LocalDate recentDividendDate;

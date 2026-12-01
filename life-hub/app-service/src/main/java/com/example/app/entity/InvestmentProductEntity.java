@@ -32,6 +32,10 @@ public class InvestmentProductEntity {
     @TableField("short_name")
     private String shortName;
 
+    /** 基金分类（东财 FTYPE 实际值，如 QDII-普通股票/指数型-海外股票），同步时写回 */
+    @TableField(value = "fund_type", updateStrategy = FieldStrategy.ALWAYS)
+    private String fundType;
+
     @TableField("currency_code")
     private String currencyCode;
 

@@ -63,6 +63,7 @@ public class InvestmentFundProfitService {
         Map<Long, InvestmentProductEntity> products,
         Map<Long, List<InvestmentTransactionEntity>> transactionsByPositionId,
         Map<Long, NavigableMap<LocalDate, BigDecimal>> priceHistoryByProductId,
+        LocalDate anchorDate,
         LocalDate earliestDate,
         LocalDate latestDate,
         LocalDateTime lastSyncedAt
@@ -75,8 +76,12 @@ public class InvestmentFundProfitService {
         String label,
         LocalDate startDate,
         LocalDate endDate,
-        LocalDate comparisonDate
+        LocalDate comparisonDate,
+        boolean zeroProfit
     ) {
+        private FundProfitPeriodMeta(String view, String key, String label, LocalDate startDate, LocalDate endDate, LocalDate comparisonDate) {
+            this(view, key, label, startDate, endDate, comparisonDate, false);
+        }
     }
 
     private record PositionPeriodProfit(
@@ -227,9 +232,17 @@ public class InvestmentFundProfitService {
             anchor,
             selected,
             context.earliestDate(),
-            context.latestDate()
+            context.latestDate(),
+            context.anchorDate()
         );
-        Map<Long, PositionPeriodProfit> positionProfitMap = buildPositionPeriodProfitMap(context, selectedPeriod);
+        // 日视图逐持仓按各自可得的最新净值日结算（QDII 净值未发布时显示最近一次已结算收益）
+        Map<Long, PositionPeriodProfit> positionProfitMap = buildPositionPeriodProfitMap(
+            context,
+            selectedPeriod,
+            "day".equals(selectedPeriod.view())
+                ? buildPositionDayPeriods(context, selectedPeriod.endDate())
+                : Collections.emptyMap()
+        );
         FundProfitAggregate aggregate = aggregateFundProfit(positionProfitMap.values());
         List<FundProfitContributionResponse> contributors = buildFundProfitContributors(context, positionProfitMap);
         List<FundProfitDetailResponse> details = buildFundProfitDetails(context, positionProfitMap);
@@ -276,6 +289,7 @@ public class InvestmentFundProfitService {
                 Collections.emptyMap(),
                 today,
                 today,
+                today,
                 null
             );
         }
@@ -294,6 +308,7 @@ public class InvestmentFundProfitService {
                 Collections.emptyMap(),
                 Collections.emptyMap(),
                 Collections.emptyMap(),
+                today,
                 today,
                 today,
                 null
@@ -322,6 +337,7 @@ public class InvestmentFundProfitService {
         Map<Long, NavigableMap<LocalDate, BigDecimal>> priceHistoryByProductId = positions.isEmpty()
             ? Collections.emptyMap()
             : priceHistoryService.loadPriceHistoryByProduct(products.keySet());
+        LocalDate anchorDate = LocalDate.now();
         LocalDate latestDate = resolveFundProfitLatestDate(priceHistoryByProductId);
         LocalDate earliestDate = resolveFundProfitEarliestDate(positions, transactionsByPositionId, priceHistoryByProductId, latestDate);
         LocalDateTime lastSyncedAt = positions.stream()
@@ -336,6 +352,7 @@ public class InvestmentFundProfitService {
             products,
             transactionsByPositionId,
             priceHistoryByProductId,
+            anchorDate,
             earliestDate,
             latestDate,
             lastSyncedAt
@@ -382,34 +399,40 @@ public class InvestmentFundProfitService {
         return earliestDate == null ? fallbackDate : earliestDate;
     }
 
+    /**
+     * 页面定位按"当前日期"走，收益值仍按最新已结算净值算。
+     * 净值归属日（latestDate）只决定能否展示"今日"快捷项，不应把日历锚点卡在上一净值日。
+     */
     private FundProfitPeriodMeta resolveFundProfitSelectedPeriod(
         String view,
         String anchor,
         String selected,
         LocalDate earliestDate,
-        LocalDate latestDate
+        LocalDate latestDate,
+        LocalDate anchorDate
     ) {
+        LocalDate limitDate = anchorDate.isAfter(latestDate) ? anchorDate : latestDate;
         if ("month".equals(view)) {
             int anchorYear = clampYear(
                 parseYearValue(anchor),
                 earliestDate.getYear(),
-                latestDate.getYear(),
-                latestDate.getYear()
+                limitDate.getYear(),
+                anchorDate.getYear()
             );
-            YearMonth defaultMonth = anchorYear == latestDate.getYear()
-                ? YearMonth.from(latestDate)
-                : YearMonth.of(anchorYear, 12);
+            YearMonth defaultMonth = anchorYear == anchorDate.getYear()
+                ? YearMonth.from(anchorDate)
+                : (anchorYear == limitDate.getYear() ? YearMonth.from(limitDate) : YearMonth.of(anchorYear, 12));
             YearMonth selectedMonth = parseYearMonthValue(selected);
             if (selectedMonth == null || selectedMonth.getYear() != anchorYear) {
                 selectedMonth = defaultMonth;
             }
-            if (selectedMonth.isAfter(YearMonth.from(latestDate))) {
-                selectedMonth = YearMonth.from(latestDate);
+            if (selectedMonth.isAfter(YearMonth.from(limitDate))) {
+                selectedMonth = YearMonth.from(limitDate);
             }
             LocalDate startDate = selectedMonth.atDay(1);
             LocalDate endDate = selectedMonth.atEndOfMonth();
-            if (endDate.isAfter(latestDate)) {
-                endDate = latestDate;
+            if (endDate.isAfter(limitDate)) {
+                endDate = limitDate;
             }
             return new FundProfitPeriodMeta(
                 "month",
@@ -425,13 +448,13 @@ public class InvestmentFundProfitService {
             int selectedYear = clampYear(
                 parseYearValue(selected) != null ? parseYearValue(selected) : parseYearValue(anchor),
                 earliestDate.getYear(),
-                latestDate.getYear(),
-                latestDate.getYear()
+                limitDate.getYear(),
+                anchorDate.getYear()
             );
             LocalDate startDate = LocalDate.of(selectedYear, 1, 1);
             LocalDate endDate = LocalDate.of(selectedYear, 12, 31);
-            if (endDate.isAfter(latestDate)) {
-                endDate = latestDate;
+            if (endDate.isAfter(limitDate)) {
+                endDate = limitDate;
             }
             return new FundProfitPeriodMeta(
                 "year",
@@ -446,14 +469,17 @@ public class InvestmentFundProfitService {
         YearMonth anchorMonth = clampYearMonth(
             parseYearMonthValue(anchor),
             YearMonth.from(earliestDate),
-            YearMonth.from(latestDate),
-            YearMonth.from(latestDate)
+            YearMonth.from(limitDate),
+            YearMonth.from(anchorDate)
         );
         LocalDate selectedDate = parseDateValue(selected);
         if (selectedDate == null || !YearMonth.from(selectedDate).equals(anchorMonth)) {
-            selectedDate = anchorMonth.equals(YearMonth.from(latestDate))
-                ? latestDate
+            selectedDate = anchorMonth.equals(YearMonth.from(anchorDate))
+                ? anchorDate
                 : anchorMonth.atEndOfMonth();
+        }
+        if (selectedDate.isAfter(limitDate)) {
+            selectedDate = limitDate;
         }
         LocalDate startDate = selectedDate;
         return new FundProfitPeriodMeta(
@@ -470,19 +496,96 @@ public class InvestmentFundProfitService {
         FundProfitPageContext context,
         FundProfitPeriodMeta period
     ) {
+        return buildPositionPeriodProfitMap(context, period, Collections.emptyMap());
+    }
+
+    /**
+     * 逐持仓计算区间收益。positionPeriods 允许"今日"快捷项为每个持仓提供各自的区间
+     * （QDII 用其 T+2 前的最新净值日），未提供的持仓回退统一区间。
+     */
+    private Map<Long, PositionPeriodProfit> buildPositionPeriodProfitMap(
+        FundProfitPageContext context,
+        FundProfitPeriodMeta period,
+        Map<Long, FundProfitPeriodMeta> positionPeriods
+    ) {
         Map<Long, PositionPeriodProfit> result = new LinkedHashMap<>();
         for (InvestmentPositionEntity position : context.positions()) {
+            FundProfitPeriodMeta effective = positionPeriods.getOrDefault(position.getId(), period);
             PositionPeriodProfit profit = calculatePositionPeriodProfit(
                 position,
-                period.startDate(),
-                period.endDate(),
-                period.comparisonDate(),
+                effective.startDate(),
+                effective.endDate(),
+                effective.comparisonDate(),
                 context.transactionsByPositionId().getOrDefault(position.getId(), Collections.emptyList()),
-                context.priceHistoryByProductId().get(position.getProductId())
+                context.priceHistoryByProductId().get(position.getProductId()),
+                FundSettlementRules.expectedLatestNavDate(
+                    context.products().get(position.getProductId()), marketCalendarService, LocalDate.now()),
+                effective.zeroProfit()
             );
             result.put(position.getId(), profit);
         }
         return result;
+    }
+
+    /** "今日"快捷项的逐持仓区间：各产品用自己已跟上的最新净值日（QDII 可能是 T+2 前的交易日）。 */
+    private Map<Long, FundProfitPeriodMeta> buildPositionTodayPeriods(FundProfitPageContext context) {
+        Map<Long, FundProfitPeriodMeta> periods = new LinkedHashMap<>();
+        for (InvestmentPositionEntity position : context.positions()) {
+            LocalDate effectiveDate = resolvePositionEffectiveTodayDate(
+                position, context.priceHistoryByProductId(), context.products());
+            if (effectiveDate == null) {
+                continue;
+            }
+            periods.put(position.getId(), new FundProfitPeriodMeta(
+                "day",
+                effectiveDate.toString(),
+                "今日",
+                effectiveDate,
+                effectiveDate,
+                effectiveDate.minusDays(1)
+            ));
+        }
+        return periods;
+    }
+
+    /**
+     * 日视图的逐持仓区间：各基金用锚定日当日（含回退）可得的最新净值日。
+     * QDII 在锚定日净值尚未发布（T+2）时，显示其最近一次已结算净值日的收益——
+     * 例如 11-30 的日视图显示 11-27 的收益，而不是回退到同一净值日算出的 0。
+     */
+    private Map<Long, FundProfitPeriodMeta> buildPositionDayPeriods(
+        FundProfitPageContext context,
+        LocalDate selectedDate
+    ) {
+        Map<Long, FundProfitPeriodMeta> periods = new LinkedHashMap<>();
+        for (InvestmentPositionEntity position : context.positions()) {
+            NavigableMap<LocalDate, BigDecimal> history =
+                context.priceHistoryByProductId().get(position.getProductId());
+            if (history == null || history.isEmpty()) {
+                continue;
+            }
+            LocalDate effectiveDate = history.floorKey(selectedDate);
+            if (effectiveDate == null) {
+                continue;
+            }
+            LocalDate comparisonDate = history.lowerKey(effectiveDate);
+            if (comparisonDate == null) {
+                comparisonDate = effectiveDate.minusDays(1);
+            }
+            // 今天净值还没发布时，不拿上一净值日的收益冒充今天；今天一律按 0 展示。
+            // 历史日期仍沿用"最近已结算净值日"口径（QDII 等 T+2 产品）。
+            boolean pendingToday = selectedDate.equals(context.anchorDate()) && effectiveDate.isBefore(selectedDate);
+            periods.put(position.getId(), new FundProfitPeriodMeta(
+                "day",
+                selectedDate.toString(),
+                "当日",
+                effectiveDate,
+                effectiveDate,
+                comparisonDate,
+                pendingToday
+            ));
+        }
+        return periods;
     }
 
     private PositionPeriodProfit calculatePositionPeriodProfit(
@@ -491,7 +594,9 @@ public class InvestmentFundProfitService {
         LocalDate endDate,
         LocalDate comparisonDate,
         List<InvestmentTransactionEntity> transactions,
-        NavigableMap<LocalDate, BigDecimal> priceHistory
+        NavigableMap<LocalDate, BigDecimal> priceHistory,
+        LocalDate expectedNavDate,
+        boolean zeroProfit
     ) {
         BigDecimal startQuantity = priceHistoryService.resolvePositionQuantityAtDate(position, comparisonDate, transactions);
         BigDecimal endQuantity = priceHistoryService.resolvePositionQuantityAtDate(position, endDate, transactions);
@@ -526,7 +631,23 @@ public class InvestmentFundProfitService {
             base = endValue;
         }
 
-        if (shouldUseStoredTodayProfit(startDate, endDate, priceHistory)) {
+        // 今日净值未发布：收益直接按 0 展示，避免把上一净值日收益算到今天头上
+        if (zeroProfit) {
+            BigDecimal zero = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            return new PositionPeriodProfit(
+                startValue,
+                endValue,
+                cashIn,
+                cashOut,
+                zero,
+                zero,
+                endValue,
+                endQuantity,
+                endPrice
+            );
+        }
+
+        if (shouldUseStoredTodayProfit(startDate, endDate, priceHistory, expectedNavDate)) {
             return new PositionPeriodProfit(
                 startValue,
                 endValue,
@@ -555,21 +676,22 @@ public class InvestmentFundProfitService {
 
     /**
      * "今日"快捷项是否直接采用持仓存储的 dayProfit。
-     * 以净值归属日为准：区间起止同为今天，且该产品最新净值归属日为今天，
-     * 才说明当日盈亏已真正发布；抓取时刻与 21:30 门槛不再作为依据。
+     * 以净值归属日为准：区间起止同为该产品最新净值日，且该净值日已跟上结算节奏
+     * （普通基金=今天，QDII 按 T+2 可为两个交易日前）。
      */
     private boolean shouldUseStoredTodayProfit(
         LocalDate startDate,
         LocalDate endDate,
-        NavigableMap<LocalDate, BigDecimal> priceHistory
+        NavigableMap<LocalDate, BigDecimal> priceHistory,
+        LocalDate expectedNavDate
     ) {
         return startDate != null
             && endDate != null
             && startDate.equals(endDate)
-            && LocalDate.now().equals(endDate)
             && priceHistory != null
             && !priceHistory.isEmpty()
-            && LocalDate.now().equals(priceHistory.lastKey());
+            && endDate.equals(priceHistory.lastKey())
+            && (expectedNavDate == null || !endDate.isBefore(expectedNavDate));
     }
 
     private FundProfitAggregate aggregateFundProfit(Iterable<PositionPeriodProfit> profits) {
@@ -650,6 +772,10 @@ public class InvestmentFundProfitService {
 
         LocalDate latestDate = context.latestDate();
         List<FundProfitPageSummaryMetricResponse> shortcuts = new ArrayList<>();
+        // "今日"快捷项：每个持仓用自己已跟上的最新净值日（QDII 按 T+2 可为两个交易日前）
+        Map<Long, FundProfitPeriodMeta> todayPeriods = todayProfitAvailable
+            ? buildPositionTodayPeriods(context)
+            : Collections.emptyMap();
         shortcuts.add(buildFundProfitShortcutMetric(
             context,
             "today",
@@ -662,23 +788,26 @@ public class InvestmentFundProfitService {
             latestDate,
             latestDate.minusDays(1)
             ),
+            todayPeriods,
             todayProfitAvailable
         ));
+        // 近7日/本月跟随当前日期；净值尚未发布的当日沿用各持仓最近已结算净值日
+        LocalDate anchorDate = context.anchorDate();
         shortcuts.add(buildFundProfitShortcutMetric(context, "7d", "近7日", new FundProfitPeriodMeta(
             "day",
-            latestDate.minusDays(6).toString(),
+            anchorDate.minusDays(6).toString(),
             "近7日",
-            latestDate.minusDays(6),
-            latestDate,
-            latestDate.minusDays(7)
+            anchorDate.minusDays(6),
+            anchorDate,
+            anchorDate.minusDays(7)
         )));
-        LocalDate monthStart = latestDate.withDayOfMonth(1);
+        LocalDate monthStart = anchorDate.withDayOfMonth(1);
         shortcuts.add(buildFundProfitShortcutMetric(context, "month", "本月", new FundProfitPeriodMeta(
             "month",
-            YearMonth.from(latestDate).toString(),
+            YearMonth.from(anchorDate).toString(),
             "本月",
             monthStart,
-            latestDate,
+            anchorDate,
             monthStart.minusDays(1)
         )));
 
@@ -693,7 +822,13 @@ public class InvestmentFundProfitService {
         String label,
         FundProfitPeriodMeta period
     ) {
-        return buildFundProfitShortcutMetric(context, key, label, period, true);
+        // "本月"在月初只有今天一天且今日净值未发布时，按日视图口径取最近已结算净值日，
+        // 避免 start=end=今天直接取到当前估值而算出 0。
+        Map<Long, FundProfitPeriodMeta> positionPeriods = period.startDate().equals(period.endDate())
+            && period.startDate().equals(context.anchorDate())
+            ? buildPositionDayPeriods(context, context.anchorDate())
+            : Collections.emptyMap();
+        return buildFundProfitShortcutMetric(context, key, label, period, positionPeriods, true);
     }
 
     private FundProfitPageSummaryMetricResponse buildFundProfitShortcutMetric(
@@ -703,7 +838,19 @@ public class InvestmentFundProfitService {
         FundProfitPeriodMeta period,
         boolean visible
     ) {
-        FundProfitAggregate aggregate = aggregateFundProfit(buildPositionPeriodProfitMap(context, period).values());
+        return buildFundProfitShortcutMetric(context, key, label, period, Collections.emptyMap(), visible);
+    }
+
+    private FundProfitPageSummaryMetricResponse buildFundProfitShortcutMetric(
+        FundProfitPageContext context,
+        String key,
+        String label,
+        FundProfitPeriodMeta period,
+        Map<Long, FundProfitPeriodMeta> positionPeriods,
+        boolean visible
+    ) {
+        FundProfitAggregate aggregate = aggregateFundProfit(
+            buildPositionPeriodProfitMap(context, period, positionPeriods).values());
         FundProfitPageSummaryMetricResponse item = new FundProfitPageSummaryMetricResponse();
         item.setKey(key);
         item.setLabel(label);
@@ -736,8 +883,8 @@ public class InvestmentFundProfitService {
     }
 
     private List<FundProfitTrendPointResponse> buildFundProfitTrendPoints(FundProfitPageContext context, LocalDate endDate) {
-        LocalDate latestDate = context.latestDate();
-        LocalDate normalizedEndDate = endDate.isAfter(latestDate) ? latestDate : endDate;
+        LocalDate anchorDate = context.anchorDate();
+        LocalDate normalizedEndDate = endDate.isAfter(anchorDate) ? anchorDate : endDate;
         List<FundProfitTrendPointResponse> items = new ArrayList<>();
         for (int offset = 6; offset >= 0; offset--) {
             LocalDate date = normalizedEndDate.minusDays(offset);
@@ -756,7 +903,11 @@ public class InvestmentFundProfitService {
             if (isNonTradingDay(date)) {
                 point.setProfit(null);
             } else {
-                FundProfitAggregate aggregate = aggregateFundProfit(buildPositionPeriodProfitMap(context, period).values());
+                FundProfitAggregate aggregate = aggregateFundProfit(buildPositionPeriodProfitMap(
+                    context,
+                    period,
+                    buildPositionDayPeriods(context, date)
+                ).values());
                 point.setProfit(aggregate.profit());
             }
             items.add(point);
@@ -771,6 +922,9 @@ public class InvestmentFundProfitService {
     ) {
         if ("month".equals(view)) {
             int year = selectedPeriod.startDate().getYear();
+            LocalDate limitDate = context.anchorDate().isAfter(context.latestDate())
+                ? context.anchorDate()
+                : context.latestDate();
             List<FundProfitCalendarCellResponse> items = new ArrayList<>();
             for (int month = 1; month <= 12; month++) {
                 YearMonth yearMonth = YearMonth.of(year, month);
@@ -778,9 +932,9 @@ public class InvestmentFundProfitService {
                 LocalDate endDate = yearMonth.atEndOfMonth();
                 BigDecimal profit = null;
                 BigDecimal profitRate = null;
-                if (!startDate.isAfter(context.latestDate())) {
-                    if (endDate.isAfter(context.latestDate())) {
-                        endDate = context.latestDate();
+                if (!startDate.isAfter(limitDate)) {
+                    if (endDate.isAfter(limitDate)) {
+                        endDate = limitDate;
                     }
                     FundProfitAggregate aggregate = aggregateFundProfit(buildPositionPeriodProfitMap(
                         context,
@@ -798,7 +952,7 @@ public class InvestmentFundProfitService {
                 item.setProfit(profit);
                 item.setProfitRate(profitRate);
                 item.setSelected(yearMonth.toString().equals(selectedPeriod.key()));
-                item.setCurrent(yearMonth.equals(YearMonth.from(context.latestDate())));
+                item.setCurrent(yearMonth.equals(YearMonth.from(context.anchorDate())));
                 items.add(item);
             }
             return items;
@@ -807,12 +961,15 @@ public class InvestmentFundProfitService {
         if ("year".equals(view)) {
             int selectedYear = selectedPeriod.startDate().getYear();
             int startYear = Math.max(context.earliestDate().getYear(), selectedYear - 5);
+            LocalDate limitDate = context.anchorDate().isAfter(context.latestDate())
+                ? context.anchorDate()
+                : context.latestDate();
             List<FundProfitCalendarCellResponse> items = new ArrayList<>();
             for (int year = selectedYear; year >= startYear; year--) {
                 LocalDate startDate = LocalDate.of(year, 1, 1);
                 LocalDate endDate = LocalDate.of(year, 12, 31);
-                if (endDate.isAfter(context.latestDate())) {
-                    endDate = context.latestDate();
+                if (endDate.isAfter(limitDate)) {
+                    endDate = limitDate;
                 }
                 FundProfitAggregate aggregate = aggregateFundProfit(buildPositionPeriodProfitMap(
                     context,
@@ -827,7 +984,7 @@ public class InvestmentFundProfitService {
                 item.setProfit(aggregate.profit());
                 item.setProfitRate(aggregate.profitRate());
                 item.setSelected(String.valueOf(year).equals(selectedPeriod.key()));
-                item.setCurrent(year == context.latestDate().getYear());
+                item.setCurrent(year == context.anchorDate().getYear());
                 items.add(item);
             }
             return items;
@@ -835,15 +992,19 @@ public class InvestmentFundProfitService {
 
         YearMonth month = YearMonth.from(selectedPeriod.startDate());
         int daysInMonth = month.lengthOfMonth();
+        LocalDate limitDate = context.anchorDate().isAfter(context.latestDate())
+            ? context.anchorDate()
+            : context.latestDate();
         List<FundProfitCalendarCellResponse> items = new ArrayList<>();
         for (int day = 1; day <= daysInMonth; day++) {
             LocalDate date = month.atDay(day);
             BigDecimal profit = null;
             BigDecimal profitRate = null;
-            if (!date.isAfter(context.latestDate()) && !isNonTradingDay(date)) {
+            if (!date.isAfter(limitDate) && !isNonTradingDay(date)) {
                 FundProfitAggregate aggregate = aggregateFundProfit(buildPositionPeriodProfitMap(
                     context,
-                    new FundProfitPeriodMeta("day", date.toString(), date.toString(), date, date, date.minusDays(1))
+                    new FundProfitPeriodMeta("day", date.toString(), date.toString(), date, date, date.minusDays(1)),
+                    buildPositionDayPeriods(context, date)
                 ).values());
                 profit = aggregate.profit();
                 profitRate = aggregate.profitRate();
@@ -857,7 +1018,7 @@ public class InvestmentFundProfitService {
             item.setProfit(profit);
             item.setProfitRate(profitRate);
             item.setSelected(date.toString().equals(selectedPeriod.key()));
-            item.setCurrent(date.equals(context.latestDate()));
+            item.setCurrent(date.equals(context.anchorDate()));
             items.add(item);
         }
         return items;
@@ -950,32 +1111,44 @@ public class InvestmentFundProfitService {
     }
 
     /** 单只基金当日盈亏是否已发布：以该产品最新净值归属日为准，不再看抓取时刻。 */
-    private boolean hasTodayDayProfit(
+    /**
+     * 单持仓"今日"可见的最新净值归属日：最新净值日已跟上该产品结算节奏
+     * （普通基金=今天，QDII 按 T+2 只要求两个交易日前）时返回该净值日，否则 null。
+     */
+    private LocalDate resolvePositionEffectiveTodayDate(
         InvestmentPositionEntity position,
-        Map<Long, NavigableMap<LocalDate, BigDecimal>> priceHistoryByProductId
+        Map<Long, NavigableMap<LocalDate, BigDecimal>> priceHistoryByProductId,
+        Map<Long, InvestmentProductEntity> products
     ) {
         if (position == null || position.getProductId() == null) {
-            return false;
+            return null;
         }
         NavigableMap<LocalDate, BigDecimal> history = priceHistoryByProductId.get(position.getProductId());
-        return history != null && !history.isEmpty() && LocalDate.now().equals(history.lastKey());
+        if (history == null || history.isEmpty()) {
+            return null;
+        }
+        LocalDate latestNavDate = history.lastKey();
+        InvestmentProductEntity product = products.get(position.getProductId());
+        return latestNavDate.isBefore(FundSettlementRules.expectedLatestNavDate(product, marketCalendarService, LocalDate.now()))
+            ? null
+            : latestNavDate;
+    }
+
+    private boolean hasTodayFundProfitData(FundProfitPageContext context) {
+        // closed 持仓不再同步行情，今日数据可见性只看仍有持仓的基金；逐产品按结算节奏判定，
+        // QDII 的最新净值（通常是 T+2 前的交易日）跟上节奏即视为今日数据已更新
+        List<InvestmentPositionEntity> holdingPositions = context.positions().stream()
+            .filter(position -> defaultZero(position.getHoldingQuantity()).compareTo(BigDecimal.ZERO) > 0)
+            .toList();
+        return !holdingPositions.isEmpty()
+            && holdingPositions.stream()
+                .allMatch(position -> resolvePositionEffectiveTodayDate(
+                    position, context.priceHistoryByProductId(), context.products()) != null);
     }
 
     /** 单持仓累计收益率分母：优先累计投入，未回填的历史数据回退持仓成本。 */
     private BigDecimal resolveInvestedBase(InvestmentPositionEntity position) {
         return investedBaseOf(position);
-    }
-
-
-    private boolean hasTodayFundProfitData(FundProfitPageContext context) {
-        // closed 持仓不再同步行情，今日数据可见性只看仍有持仓的基金
-        List<InvestmentPositionEntity> holdingPositions = context.positions().stream()
-            .filter(position -> defaultZero(position.getHoldingQuantity()).compareTo(BigDecimal.ZERO) > 0)
-            .toList();
-        return LocalDate.now().equals(context.latestDate())
-            && !holdingPositions.isEmpty()
-            && holdingPositions.stream()
-                .allMatch(position -> hasTodayDayProfit(position, context.priceHistoryByProductId()));
     }
 
     private List<AccountEntity> listActiveAccountsByTypeCode(Long userId, Long accountId, String accountTypeCode) {
