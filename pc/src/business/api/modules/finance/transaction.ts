@@ -38,7 +38,7 @@ export function updateTransaction(id: number, params: UpdateTransactionParams) {
 }
 
 export function getTransactionSavingsAllocations(id: number) {
-  return requestGet<{ goalId: number; amount: number }[]>(
+  return requestGet<{ goalId: number; amount: number; direction: 'deposit' | 'withdrawal' }[]>(
     financeRequest,
     `/api/finance/transactions/${id}/savings-allocations`,
   )

@@ -70,7 +70,7 @@ const currency = computed(() => accounts.value.find(a => a.id === Number(form.ac
 const cashAccounts = (code: string) => accounts.value.filter(a => a.accountTypeCode === 'cash' && a.currencyCode === code)
 const cashOptions = (code: string) => cashAccounts(code).map(a => ({ value: String(a.id), label: `${a.name} · ${money(a.currentBalance, code)}` }))
 const depositAccountOptions = computed(() => termAccounts.value.map(a => ({ value: String(a.id), label: `${a.name} · ${a.currencyCode}` })))
-const goalOptions = computed(() => goals.value.filter(g => g.accountId === Number(form.fundingAccountId) && g.currentAmount > 0))
+const goalOptions = computed(() => goals.value.filter(g => g.currentAmount > 0))
 watch(() => [form.startDate, form.months], () => { if (form.months) form.maturityDate = plusMonths(form.startDate, form.months) })
 watch(() => form.fundingAccountId, () => { allocations.value = [] })
 watch(() => form.accountId, () => {
@@ -129,7 +129,7 @@ async function save() {
     if (editing.value) await updateTermDeposit(editing.value.id, submission.withRequestId(terms))
     else await createTermDeposit(submission.withRequestId({ ...terms, accountId: Number(form.accountId), principal: Number(form.principal),
       fundingAccountId: form.openingMode === 'new' ? Number(form.fundingAccountId) : null, openingMode: form.openingMode,
-      savingsAllocations: form.openingMode === 'new' ? allocations.value.map(a => ({ goalId: a.goalId!, amount: Number(a.amount) })) : [] }))
+      savingsAllocations: form.openingMode === 'new' ? allocations.value.map(a => ({ goalId: a.goalId!, amount: Number(a.amount), direction: 'withdrawal' as const })) : [] }))
     modal.value = ''; submission.reset(); await refresh()
   } catch (cause) { error.value = getErrorMessage(cause, '存单保存失败') }
   finally { busy.value = false }
@@ -296,7 +296,7 @@ useVisibilityPolling(() => modal.value ? Promise.resolve() : list.run(), 60_000)
         </template>
         <template v-else-if="modal === 'confirm' && confirmation">
           <p>{{ confirmation.deposit.name }}</p>
-          <p v-if="confirmation.operationId" class="hint">撤销后恢复原存单，收回本次到账现金及利息，并撤销续存生成的新存单。新存单有后续结算时，请先撤销后续结算；现金余额需足够且覆盖储蓄目标预留。</p>
+          <p v-if="confirmation.operationId" class="hint">撤销后恢复原存单，收回本次到账现金及利息，并撤销续存生成的新存单。新存单有后续结算时，请先撤销后续结算；现金余额需足够。</p>
           <p v-else class="hint">撤销这笔存单及其存入流水；现在存入的本金将退回原现金账户，并恢复当时扣减的储蓄目标。补录存单不会改变现金余额。</p>
         </template>
         <template v-if="modal === 'form' || modal === 'settle'">

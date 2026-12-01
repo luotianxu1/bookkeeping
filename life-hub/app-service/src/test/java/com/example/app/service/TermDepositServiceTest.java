@@ -40,7 +40,7 @@ class TermDepositServiceTest {
     private void money(String value, BigDecimal actual) { assertEquals(0,new BigDecimal(value).compareTo(actual), actual.toString()); }
     private BigDecimal term(AccountingDatabase db) { return db.mapper(AccountMapper.class).termDepositPrincipal(4L); }
     private void reserve(AccountingDatabase db, String value) {
-        db.jdbc.update("INSERT INTO savings_goals(id,user_id,account_id,name,currency_code,target_amount) VALUES(1,1,1,'目标','CNY',1000)");
+        db.jdbc.update("INSERT INTO savings_goals(id,user_id,name,currency_code,target_amount) VALUES(1,1,'目标','CNY',1000)");
         db.jdbc.update("INSERT INTO savings_goal_entries(goal_id,type,amount,occurred_on) VALUES(1,'deposit',?,?)",new BigDecimal(value),TODAY);
     }
     @Test void principalMovesOnceIncomeOnlyOnSettlementAndEverythingCanReverse() throws Exception {
@@ -77,12 +77,10 @@ class TermDepositServiceTest {
             db.tx.execute(t->s.cancel(1,d.id(),new Cancel(requestId())));money("1000",db.balance(1));money("0",term(db));
         }
     }
-    @Test void reservationsAreOptionalProtectedAndRestoredOnCancellation() throws Exception {
+    @Test void goalDeductionsAreOptionalAndRestoredOnCancellation() throws Exception {
         try(var db=new AccountingDatabase()) {
             seed(db);reserve(db,"500");var s=service(db);
-            assertThrows(IllegalArgumentException.class,()->db.tx.execute(t->s.create(1,due("new"))));
-            assertTrue(s.list(1,null).isEmpty());money("1000",db.balance(1));
-            var d=db.tx.execute(t->s.create(1,due("new",new SavingsAllocation(1L,new BigDecimal("300")))));
+            var d=db.tx.execute(t->s.create(1,due("new",new SavingsAllocation(1L,new BigDecimal("300"),"withdrawal"))));
             money("200",db.balance(1));money("200",db.mapper(SavingsGoalEntryMapper.class).savedAmount(1));
             db.tx.execute(t->s.cancel(1,d.id(),new Cancel(requestId())));
             money("1000",db.balance(1));money("500",db.mapper(SavingsGoalEntryMapper.class).savedAmount(1));
@@ -109,9 +107,6 @@ class TermDepositServiceTest {
             db.jdbc.update("UPDATE accounts SET current_balance=800 WHERE id=2");
             assertThrows(IllegalArgumentException.class,()->db.tx.execute(t->s.reverse(1,d.id(),new Reverse(operation(s,d.id()),requestId()))));
             assertEquals("closed",s.detail(1,d.id()).deposit().status());money("0",term(db));money("800",db.balance(2));
-            db.jdbc.update("UPDATE accounts SET current_balance=1316 WHERE id=2");reserve(db,"600");db.jdbc.update("UPDATE savings_goals SET account_id=2");
-            assertThrows(IllegalArgumentException.class,()->db.tx.execute(t->s.reverse(1,d.id(),new Reverse(operation(s,d.id()),requestId()))));
-            assertEquals("closed",s.detail(1,d.id()).deposit().status());money("1316",db.balance(2));
         }
     }
     @Test void earlyWithdrawalUsesActualInterestAndRejectsInvalidOwnersCurrencyAndRenewal() throws Exception {

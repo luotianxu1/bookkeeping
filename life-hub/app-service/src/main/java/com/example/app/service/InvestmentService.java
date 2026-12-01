@@ -1210,7 +1210,7 @@ public class InvestmentService {
 
     /**
      * 校验活跃基金持仓的净值是否已跟上各自结算节奏：仅交易日判定（市场日历），逐产品取最新净值日期。
-     * 普通基金要求覆盖今天，QDII 按 T+2 只要求两个交易日前——夜间不再对 QDII 反复补抓
+     * 普通基金要求覆盖今天，QDII 要求上一交易日——夜间不再对 QDII 反复补抓
      * （其当日净值本就未发布，重跑也抓不到）。夜间 21:30 主同步与后续补抓任务据此判断是否重跑。
      */
     public boolean hasStaleFundNavForToday() {
@@ -3039,7 +3039,7 @@ public class InvestmentService {
             ? null
             : quoteSyncService.findLatestQuoteByProductId(entity.getProductId());
         // 当日盈亏可见 = 盈亏确按今天计算，且最新净值已跟上该基金的结算节奏
-        // （普通基金=今日净值；QDII 受海外市场时差与 T+2 结算影响，最新可得净值抓到即视为已更新）。
+        // （普通基金=今日净值；QDII 受时差影响 T+1 披露，上一交易日净值抓到即视为已更新）。
         boolean fund = product != null && FUND_PRODUCT_TYPE.equals(product.getProductType());
         boolean dayProfitVisible = fund
             ? isFundQuoteUpToDate(entity, product, latestQuote)
@@ -4146,7 +4146,7 @@ public class InvestmentService {
             && !position.getLastSyncedAt().toLocalTime().isBefore(FUND_PROFIT_SYNC_READY_TIME);
     }
 
-    /** 最新净值快照是否已跟上该基金的结算节奏：普通基金要求归属日为今天，QDII 按 T+2 只要求两个交易日前。 */
+    /** 最新净值快照是否已跟上该基金的结算节奏：普通基金要求归属日为今天，QDII 要求上一交易日。 */
     private boolean hasUpToDateQuote(InvestmentPriceQuoteEntity latestQuote, InvestmentProductEntity product) {
         return latestQuote != null && !latestQuote.getQuoteDate()
             .isBefore(FundSettlementRules.expectedLatestNavDate(product, marketCalendarService, LocalDate.now()));
@@ -4169,7 +4169,7 @@ public class InvestmentService {
 
     /**
      * 持仓当日盈亏是否可计入汇总：基金要求最新净值已跟上其结算节奏
-     * （普通基金=今天，QDII=T+2 两个交易日前），避免把明显过期的净值涨跌混入"今日盈亏"；
+     * （普通基金=今天，QDII=上一交易日），避免把明显过期的净值涨跌混入"今日盈亏"；
      * 其他类型沿用同步时间判断。
      */
     private boolean isDayProfitUpToDate(

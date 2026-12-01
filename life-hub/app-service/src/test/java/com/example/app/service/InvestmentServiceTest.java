@@ -54,17 +54,17 @@ class InvestmentServiceTest {
             } finally { executor.shutdownNow(); service.shutdownExecutor(); }
         }
     }
-    @Test void investmentBuyCannotSpendSavingsReservations() throws Exception {
+    @Test void investmentBuyIgnoresSavingsGoalRecords() throws Exception {
         try (var db = new AccountingDatabase()) {
             seed(db, "stock");
-            db.jdbc.update("INSERT INTO savings_goals(id,user_id,account_id,name,target_amount,currency_code) VALUES(1,1,1,'预留',1000,'CNY')");
+            db.jdbc.update("INSERT INTO savings_goals(id,user_id,name,target_amount,currency_code) VALUES(1,1,'预留',1000,'CNY')");
             db.jdbc.update("INSERT INTO savings_goal_entries(goal_id,type,amount,occurred_on) VALUES(1,'deposit',1000,CURRENT_DATE)");
             var service = service(db, mock(InvestmentQuoteSyncService.class), mock(MarketQuoteClient.class));
             try {
-                assertThrows(IllegalArgumentException.class, () -> service.createTransaction(buy()));
-                assertEquals(0, new BigDecimal("1000").compareTo(db.balance(1)));
-                assertEquals(0, new BigDecimal("100").compareTo(db.mapper(InvestmentPositionMapper.class).selectById(1L).getHoldingQuantity()));
-                assertEquals(0, db.jdbc.queryForObject("SELECT COUNT(*) FROM investment_transactions", Integer.class));
+                service.createTransaction(buy());
+                assertEquals(0, new BigDecimal("990").compareTo(db.balance(1)));
+                assertEquals(0, new BigDecimal("110").compareTo(db.mapper(InvestmentPositionMapper.class).selectById(1L).getHoldingQuantity()));
+                assertEquals(0, new BigDecimal("1000").compareTo(db.mapper(SavingsGoalEntryMapper.class).savedAmount(1L)));
             } finally { service.shutdownExecutor(); }
         }
     }
@@ -83,6 +83,63 @@ class InvestmentServiceTest {
             } finally { org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes(); service.shutdownExecutor(); }
         }
     }
+    /** QDII 昨日净值为正常 T-1 披露，详情页当日盈亏应透出同步写入的 day_profit。 */
+    @Test void fundDetailShowsStoredDayProfitForQdiiPreviousDayNav() throws Exception {
+        try (var db = new AccountingDatabase()) {
+            seed(db, "fund");
+            db.jdbc.update("UPDATE investment_products SET fund_type='指数型-海外股票' WHERE id=1");
+            db.jdbc.update("UPDATE investment_positions SET day_profit=25.47, day_profit_rate=0.5954, last_synced_at=CURRENT_TIMESTAMP WHERE id=1");
+            var quote = new com.example.app.entity.InvestmentPriceQuoteEntity();
+            quote.setProductId(1L);
+            quote.setQuoteDate(LocalDate.now().minusDays(1));
+            quote.setClosePrice(BigDecimal.ONE);
+            var quotes = mock(InvestmentQuoteSyncService.class);
+            when(quotes.findLatestQuoteByProductId(1L)).thenReturn(quote);
+            var service = service(db, quotes, mock(MarketQuoteClient.class));
+            try {
+                var request = new org.springframework.mock.web.MockHttpServletRequest();
+                request.setAttribute(com.example.common.security.SecurityUtils.USER_ID_ATTRIBUTE, 1L);
+                org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(request));
+                var position = service.getPositionDetail(1L).orElseThrow().getPosition();
+                assertEquals(0, new BigDecimal("25.47").compareTo(position.getDayProfit()),
+                    "QDII 昨日净值已跟上 T-1 披露节奏，应透出 day_profit，实际=" + position.getDayProfit());
+                assertEquals(0, new BigDecimal("0.5954").compareTo(position.getDayProfitRate()));
+                assertTrue(position.getQuoteUpToDate(), "QDII 昨日净值在 T-1 节奏内应标记为已更新");
+            } finally {
+                org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+                service.shutdownExecutor();
+            }
+        }
+    }
+
+    /** 今日净值已发布时仍透出同步写入的 day_profit，避免把新规则误伤正常基金。 */
+    @Test void fundDetailKeepsStoredDayProfitWhenTodayNavPublished() throws Exception {
+        try (var db = new AccountingDatabase()) {
+            seed(db, "fund");
+            db.jdbc.update("UPDATE investment_positions SET day_profit=20, day_profit_rate=0.2, last_synced_at=CURRENT_TIMESTAMP WHERE id=1");
+            var quote = new com.example.app.entity.InvestmentPriceQuoteEntity();
+            quote.setProductId(1L);
+            quote.setQuoteDate(LocalDate.now());
+            quote.setClosePrice(BigDecimal.ONE);
+            var quotes = mock(InvestmentQuoteSyncService.class);
+            when(quotes.findLatestQuoteByProductId(1L)).thenReturn(quote);
+            var service = service(db, quotes, mock(MarketQuoteClient.class));
+            try {
+                var request = new org.springframework.mock.web.MockHttpServletRequest();
+                request.setAttribute(com.example.common.security.SecurityUtils.USER_ID_ATTRIBUTE, 1L);
+                org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(request));
+                var position = service.getPositionDetail(1L).orElseThrow().getPosition();
+                assertEquals(0, new BigDecimal("20").compareTo(position.getDayProfit()));
+                assertEquals(0, new BigDecimal("0.2").compareTo(position.getDayProfitRate()));
+            } finally {
+                org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+                service.shutdownExecutor();
+            }
+        }
+    }
+
     @Test void repeatedDividendSyncCreditsCashOnlyOnce() throws Exception {
         try (var db = new AccountingDatabase()) {
             seed(db, "fund");

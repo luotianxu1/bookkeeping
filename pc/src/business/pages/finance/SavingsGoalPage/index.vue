@@ -9,30 +9,25 @@ import PageHeader from '@/business/components/common/PageHeader/index.vue'
 
 import CommonButton from '@/business/components/common/CommonButton/index.vue'
 import CommonInput from '@/business/components/common/CommonInput/index.vue'
-import CommonSelect from '@/business/components/common/CommonSelect/index.vue'
 import CommonModal from '@/business/components/common/CommonModal/index.vue'
 
 import SegmentedControl from '@/business/components/common/SegmentedControl/index.vue'
 import {
-  getAccounts,
   getSavingsGoals,
   createSavingsGoal,
   updateSavingsGoal,
   deleteSavingsGoal,
   addSavingsGoalEntry,
-  type Account,
   type SavingsGoal,
   type SavingsGoalEntry,
 } from '@/business/api/modules/finance'
 import { getErrorMessage } from '@/business/api/request'
-import { getStoredCurrentUser } from '@/business/utils/current-user'
 import { useAsyncSection } from '@/business/composables/useAsyncSection'
 import { useIdempotentSubmit } from '@/business/composables/useIdempotentSubmit'
 import { useVisibilityPolling } from '@/business/composables/useVisibilityPolling'
 
 const router = useRouter()
 const goals = ref<SavingsGoal[]>([])
-const accounts = ref<Account[]>([])
 const selectedFilter = ref('all')
 const filters = [
   { value: 'all', label: '全部' },
@@ -55,19 +50,6 @@ const list = useAsyncSection(
   },
   '储蓄目标加载失败',
 )
-const accountSection = useAsyncSection(
-  (signal) => {
-    const user = getStoredCurrentUser()
-    if (!user) throw new Error('请先登录')
-    return getAccounts({ userId: user.id, status: 'active' }, { signal })
-  },
-  (value) => {
-    accounts.value = value.filter(
-      (account) => account.accountTypeCode === 'cash',
-    )
-  },
-  '现金账户加载失败',
-)
 onMounted(() => {
   void list.run()
 })
@@ -80,29 +62,13 @@ const showForm = ref(false),
 const editing = ref<SavingsGoal | null>(null),
   deletingGoal = ref<SavingsGoal | null>(null)
 const name = ref(''),
-  accountId = ref(''),
   amount = ref(''),
   targetDate = ref(''),
   remark = ref('')
 const formError = ref(''),
   deleteError = ref('')
 const submission = useIdempotentSubmit()
-const accountOptions = computed(() =>
-  accounts.value.map((account) => ({
-    value: String(account.id),
-    label: `${account.name} · ${money(account.currentBalance, account.currencyCode)}`,
-  })),
-)
-const selectedAccount = computed(() =>
-  accounts.value.find((account) => account.id === Number(accountId.value)),
-)
-const canSave = computed(
-  () =>
-    !!selectedAccount.value &&
-    !saving.value &&
-    !accountSection.loading.value &&
-    !accountSection.error.value,
-)
+const canSave = computed(() => !saving.value)
 const formOpen = computed({
   get: () => showForm.value,
   set: (value) => {
@@ -160,13 +126,6 @@ async function saveEntry() {
     entryError.value = '取出金额不能超过该目标已存金额'
     return
   }
-  if (
-    entryType.value === 'deposit' &&
-    Number(entryAmount.value) > (entryGoal.value.accountAvailableAmount ?? 0)
-  ) {
-    entryError.value = '存入金额不能超过账户可分配余额'
-    return
-  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDate.value)) {
     entryError.value = '请选择有效日期'
     return
@@ -219,24 +178,18 @@ function statusText(goal: SavingsGoal) {
 function openForm(goal: SavingsGoal | null = null) {
   editing.value = goal
   name.value = goal?.name ?? ''
-  accountId.value = goal ? String(goal.accountId) : ''
   amount.value = goal ? String(goal.targetAmount) : ''
   targetDate.value = goal?.targetDate ?? ''
   remark.value = goal?.remark ?? ''
   formError.value = ''
   submission.reset()
   showForm.value = true
-  void accountSection.run()
 }
 async function save() {
   if (saving.value) return
   formError.value = ''
   if (!name.value.trim() || name.value.trim().length > 80) {
     formError.value = '请输入不超过80字的目标名称'
-    return
-  }
-  if (!selectedAccount.value) {
-    formError.value = '请选择现金账户'
     return
   }
   if (
@@ -256,7 +209,6 @@ async function save() {
   }
   const payload = {
     name: name.value.trim(),
-    accountId: Number(accountId.value),
     targetAmount: Number(amount.value),
     targetDate: targetDate.value || null,
     remark: remark.value.trim() || null,
@@ -427,8 +379,8 @@ type DesktopRow = (typeof visibleGoals.value)[number]
           />
           <div class="record-card-body goal-meta">
             <div>
-              <dt>关联账户</dt>
-              <dd>{{ row.accountName || '—' }}</dd>
+              <dt>币种</dt>
+              <dd>{{ row.currencyCode }}</dd>
             </div>
             <div v-if="row.status !== 'completed' && row.remainingAmount > 0">
               <dt>还差</dt>
@@ -488,34 +440,12 @@ type DesktopRow = (typeof visibleGoals.value)[number]
           placeholder="例如：应急金、买车"
           :disabled="saving"
         />
-        <CommonSelect
-          v-model="accountId"
-          label="关联现金账户"
-          :options="accountOptions"
-          :disabled="saving || accountSection.loading.value"
-        />
-        <p v-if="accountSection.error.value" class="error" role="alert">
-          {{ accountSection.error.value }}
-          <el-button native-type="button" @click="accountSection.run">
-            重试
-          </el-button>
-        </p>
-        <p
-          v-else-if="!accountSection.loading.value && !accounts.length"
-          class="hint"
-        >
-          暂无启用的现金账户，
-          <RouterLink to="/finance/accounts/cash" @click="showForm = false">
-            先去新增账户
-          </RouterLink>
-          。
-        </p>
         <p class="hint">
-          一个账户可关联多个目标，已存总额不得超过账户余额。收入可计入目标，支出可选择扣减目标。
+          储蓄目标仅作记录，不关联账户、不影响账户余额。收入可计入目标，支出可选择扣减目标。
         </p>
         <CommonInput
           v-model="amount"
-          :label="`目标金额${selectedAccount ? `（${selectedAccount.currencyCode}）` : ''}`"
+          :label="`目标金额${editing ? `（${editing.currencyCode}）` : ''}`"
           input-mode="decimal"
           placeholder="请输入目标金额"
           :disabled="saving"
@@ -559,7 +489,7 @@ type DesktopRow = (typeof visibleGoals.value)[number]
     >
       <div class="pc-form-grid savings-form">
         <p>
-          确认删除“{{ deletingGoal?.name }}”及其全部存取记录？账户及余额会保留。
+          确认删除“{{ deletingGoal?.name }}”及其全部存取记录？账户及余额不受影响。
         </p>
         <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
       </div>
@@ -593,12 +523,7 @@ type DesktopRow = (typeof visibleGoals.value)[number]
       >
         <p v-if="entryGoal" class="hint">
           当前已存
-          {{
-            money(entryGoal.currentAmount, entryGoal.currencyCode)
-          }}，账户可分配
-          {{
-            money(entryGoal.accountAvailableAmount, entryGoal.currencyCode)
-          }}。存入预留资金，取出释放预留，账户余额不变。
+          {{ money(entryGoal.currentAmount, entryGoal.currencyCode) }}。存取记录仅跟踪目标进度，不影响账户余额。
         </p>
         <CommonInput
           v-model="entryAmount"

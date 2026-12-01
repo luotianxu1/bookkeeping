@@ -92,31 +92,7 @@ const saving = ref(false)
 const savingsGoals = ref<SavingsGoal[]>([])
 const outgoingAllocations = ref<SavingsAllocationDraft[]>([])
 const incomingAllocations = ref<SavingsAllocationDraft[]>([])
-const eligibleOutgoingGoals = computed(() =>
-  savingsGoals.value.filter(
-    (goal) =>
-      goal.accountId ===
-      (entryType.value === '转账' ? transferOutAccount.value : accountId.value),
-  ),
-)
-const eligibleIncomingGoals = computed(() =>
-  savingsGoals.value.filter(
-    (goal) =>
-      goal.accountId ===
-      (entryType.value === '转账' ? transferInAccount.value : accountId.value),
-  ),
-)
-const currentReserved = computed(() =>
-  savingsGoals.value
-    .filter((goal) => goal.accountId === accountId.value)
-    .reduce((sum, goal) => sum + Number(goal.currentAmount), 0),
-)
-const currentAvailable = computed(() =>
-  Math.max(
-    0,
-    Number(selectedAccount.value?.currentBalance ?? 0) - currentReserved.value,
-  ),
-)
+
 const showFeedbackModal = ref(false)
 const feedbackMessage = ref('')
 const feedbackType = ref<'success' | 'error'>('success')
@@ -256,13 +232,13 @@ async function loadEntryOptions() {
       }))
       incomingAllocations.value = rows.filter(
         (row) =>
-          entryType.value !== '支出' &&
-          eligibleIncomingGoals.value.some((goal) => goal.id === row.goalId),
+          allocations.find((a) => a.goalId === row.goalId)?.direction ===
+          'deposit',
       )
       outgoingAllocations.value = rows.filter(
         (row) =>
-          entryType.value !== '收入' &&
-          eligibleOutgoingGoals.value.some((goal) => goal.id === row.goalId),
+          allocations.find((a) => a.goalId === row.goalId)?.direction ===
+          'withdrawal',
       )
     }
     formReady.value = true
@@ -294,10 +270,19 @@ function allocationsForSave(amount: number) {
     if (total > Math.round(amount * 100))
       throw new Error('目标计入或扣减总额不能超过本笔流水金额')
   }
-  return [...outgoing, ...incoming].map((row) => ({
-    goalId: row.goalId!,
-    amount: Number(row.amount),
-  }))
+  // 储蓄目标为纯记录：扣减列表方向为 withdrawal，计入列表方向为 deposit，转账依赖该方向。
+  return [
+    ...outgoing.map((row) => ({
+      goalId: row.goalId!,
+      amount: Number(row.amount),
+      direction: 'withdrawal' as const,
+    })),
+    ...incoming.map((row) => ({
+      goalId: row.goalId!,
+      amount: Number(row.amount),
+      direction: 'deposit' as const,
+    })),
+  ]
 }
 
 async function loadCashAccounts() {
@@ -672,10 +657,6 @@ function syncActiveLeafCategory(
                 label="账户"
                 :options="accountSelectOptions"
               />
-              <p v-if="currentReserved > 0">
-                可用余额 {{ formatAccountBalance(currentAvailable) }} · 目标预留
-                {{ formatAccountBalance(currentReserved) }}
-              </p>
               <el-form-item
                 v-if="entryType === '支出'"
                 label="摄影支出"
@@ -701,7 +682,7 @@ function syncActiveLeafCategory(
             <SavingsAllocationFields
               v-if="entryType !== '收入'"
               v-model="outgoingAllocations"
-              :goals="eligibleOutgoingGoals"
+              :goals="savingsGoals"
               label="扣减储蓄目标"
               :show-optional="false"
               :disabled="saving"
@@ -709,7 +690,7 @@ function syncActiveLeafCategory(
             <SavingsAllocationFields
               v-if="entryType !== '支出'"
               v-model="incomingAllocations"
-              :goals="eligibleIncomingGoals"
+              :goals="savingsGoals"
               label="计入储蓄目标"
               :show-optional="false"
               :disabled="saving"
@@ -735,12 +716,6 @@ function syncActiveLeafCategory(
         <el-descriptions :column="1" border>
           <el-descriptions-item label="记账类型">
             {{ entryType }}
-          </el-descriptions-item>
-          <el-descriptions-item label="可用余额">
-            {{ formatAccountBalance(currentAvailable) }}
-          </el-descriptions-item>
-          <el-descriptions-item label="目标预留">
-            {{ formatAccountBalance(currentReserved) }}
           </el-descriptions-item>
         </el-descriptions>
         <div class="desktop-link-list">

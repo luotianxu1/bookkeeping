@@ -501,7 +501,7 @@ public class InvestmentFundProfitService {
 
     /**
      * 逐持仓计算区间收益。positionPeriods 允许"今日"快捷项为每个持仓提供各自的区间
-     * （QDII 用其 T+2 前的最新净值日），未提供的持仓回退统一区间。
+     * （QDII 用其 T-1 的最新净值日），未提供的持仓回退统一区间。
      */
     private Map<Long, PositionPeriodProfit> buildPositionPeriodProfitMap(
         FundProfitPageContext context,
@@ -527,31 +527,10 @@ public class InvestmentFundProfitService {
         return result;
     }
 
-    /** "今日"快捷项的逐持仓区间：各产品用自己已跟上的最新净值日（QDII 可能是 T+2 前的交易日）。 */
-    private Map<Long, FundProfitPeriodMeta> buildPositionTodayPeriods(FundProfitPageContext context) {
-        Map<Long, FundProfitPeriodMeta> periods = new LinkedHashMap<>();
-        for (InvestmentPositionEntity position : context.positions()) {
-            LocalDate effectiveDate = resolvePositionEffectiveTodayDate(
-                position, context.priceHistoryByProductId(), context.products());
-            if (effectiveDate == null) {
-                continue;
-            }
-            periods.put(position.getId(), new FundProfitPeriodMeta(
-                "day",
-                effectiveDate.toString(),
-                "今日",
-                effectiveDate,
-                effectiveDate,
-                effectiveDate.minusDays(1)
-            ));
-        }
-        return periods;
-    }
-
     /**
      * 日视图的逐持仓区间：各基金用锚定日当日（含回退）可得的最新净值日。
-     * QDII 在锚定日净值尚未发布（T+2）时，显示其最近一次已结算净值日的收益——
-     * 例如 11-30 的日视图显示 11-27 的收益，而不是回退到同一净值日算出的 0。
+     * QDII 今天拿到的是上一交易日的净值（T+1 披露），属正常已更新，照常计入当日收益；
+     * 只有当最新净值日落后于该产品预期净值日时才按 0 展示。
      */
     private Map<Long, FundProfitPeriodMeta> buildPositionDayPeriods(
         FundProfitPageContext context,
@@ -572,9 +551,12 @@ public class InvestmentFundProfitService {
             if (comparisonDate == null) {
                 comparisonDate = effectiveDate.minusDays(1);
             }
-            // 今天净值还没发布时，不拿上一净值日的收益冒充今天；今天一律按 0 展示。
-            // 历史日期仍沿用"最近已结算净值日"口径（QDII 等 T+2 产品）。
-            boolean pendingToday = selectedDate.equals(context.anchorDate()) && effectiveDate.isBefore(selectedDate);
+            // 只有最新净值日落后于该产品的预期披露日才按 0（真正未更新）；
+            // QDII 今天拿到 T-1 净值是正常披露节奏，照常计入，不当成"未发布"。
+            LocalDate expectedNavDate = FundSettlementRules.expectedLatestNavDate(
+                context.products().get(position.getProductId()), marketCalendarService, LocalDate.now());
+            boolean pendingToday = selectedDate.equals(context.anchorDate())
+                && effectiveDate.isBefore(expectedNavDate);
             periods.put(position.getId(), new FundProfitPeriodMeta(
                 "day",
                 selectedDate.toString(),
@@ -677,7 +659,7 @@ public class InvestmentFundProfitService {
     /**
      * "今日"快捷项是否直接采用持仓存储的 dayProfit。
      * 以净值归属日为准：区间起止同为该产品最新净值日，且该净值日已跟上结算节奏
-     * （普通基金=今天，QDII 按 T+2 可为两个交易日前）。
+     * （普通基金=今天，QDII 为上一交易日）。
      */
     private boolean shouldUseStoredTodayProfit(
         LocalDate startDate,
@@ -770,29 +752,29 @@ public class InvestmentFundProfitService {
         response.setFundCount(context.positions().size());
         response.setLastSyncedAt(context.lastSyncedAt());
 
-        LocalDate latestDate = context.latestDate();
+        LocalDate anchorDate = context.anchorDate();
         List<FundProfitPageSummaryMetricResponse> shortcuts = new ArrayList<>();
-        // "今日"快捷项：每个持仓用自己已跟上的最新净值日（QDII 按 T+2 可为两个交易日前）
+        // "今日"快捷项与日视图"今天"格子共用同一口径：今日净值尚未发布的持仓（如 QDII）
+        // 一律按 0 计，不能把上一净值日的 day_profit 算到今天头上。
         Map<Long, FundProfitPeriodMeta> todayPeriods = todayProfitAvailable
-            ? buildPositionTodayPeriods(context)
+            ? buildPositionDayPeriods(context, anchorDate)
             : Collections.emptyMap();
         shortcuts.add(buildFundProfitShortcutMetric(
             context,
             "today",
             "今日",
             new FundProfitPeriodMeta(
-            "day",
-            latestDate.toString(),
-            "今日",
-            latestDate,
-            latestDate,
-            latestDate.minusDays(1)
+                "day",
+                anchorDate.toString(),
+                "今日",
+                anchorDate,
+                anchorDate,
+                anchorDate.minusDays(1)
             ),
             todayPeriods,
             todayProfitAvailable
         ));
         // 近7日/本月跟随当前日期；净值尚未发布的当日沿用各持仓最近已结算净值日
-        LocalDate anchorDate = context.anchorDate();
         shortcuts.add(buildFundProfitShortcutMetric(context, "7d", "近7日", new FundProfitPeriodMeta(
             "day",
             anchorDate.minusDays(6).toString(),
@@ -1110,10 +1092,9 @@ public class InvestmentFundProfitService {
         return YearMonth.from(period.startDate()).toString();
     }
 
-    /** 单只基金当日盈亏是否已发布：以该产品最新净值归属日为准，不再看抓取时刻。 */
     /**
      * 单持仓"今日"可见的最新净值归属日：最新净值日已跟上该产品结算节奏
-     * （普通基金=今天，QDII 按 T+2 只要求两个交易日前）时返回该净值日，否则 null。
+     * （普通基金=今天，QDII 为上一交易日）时返回该净值日，否则 null。
      */
     private LocalDate resolvePositionEffectiveTodayDate(
         InvestmentPositionEntity position,
@@ -1136,7 +1117,7 @@ public class InvestmentFundProfitService {
 
     private boolean hasTodayFundProfitData(FundProfitPageContext context) {
         // closed 持仓不再同步行情，今日数据可见性只看仍有持仓的基金；逐产品按结算节奏判定，
-        // QDII 的最新净值（通常是 T+2 前的交易日）跟上节奏即视为今日数据已更新
+        // QDII 的最新净值（通常是上一交易日）跟上节奏即视为今日数据已更新
         List<InvestmentPositionEntity> holdingPositions = context.positions().stream()
             .filter(position -> defaultZero(position.getHoldingQuantity()).compareTo(BigDecimal.ZERO) > 0)
             .toList();

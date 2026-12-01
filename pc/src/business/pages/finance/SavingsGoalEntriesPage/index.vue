@@ -62,18 +62,12 @@ watch(() => route.params.id, refresh, { immediate: true })
           {{ { saving: '储蓄中', completed: '已达成', overdue: '已逾期' }[goal.status] }}
         </el-tag>
       </div>
-      <RouterLink class="account-link" :to="`/finance/accounts/cash/${goal.accountId}`">
-        {{ goal.accountName || '关联账户' }} · {{ goal.currencyCode }} <span>查看账户 ›</span>
-      </RouterLink>
-      <p v-if="goal.accountAvailable" class="goal-hint">
-        账户可分配 {{ money(goal.accountAvailableAmount) }} · 目标合计预留 {{ money(goal.accountReservedAmount) }}
-      </p>
+      <p class="goal-hint">{{ goal.currencyCode }} · 存取记录仅跟踪目标进度，不影响账户余额</p>
       <div class="goal-amount">
         <span>已存 </span><AmountText tag="strong" :value="money(goal.currentAmount)" /><span> / {{ money(goal.targetAmount) }}</span>
       </div>
       <el-progress :percentage="Number(goal.progressPercent)" :format="formatPercentage" />
       <p class="goal-hint">{{ goal.status === 'completed' ? '已达到目标金额' : `还差 ${money(goal.remainingAmount)}` }}</p>
-      <el-alert v-if="!goal.accountAvailable" title="关联账户不可用，请重新选择现金账户。已存金额和存取记录仍保留。" type="warning" :closable="false" show-icon />
       <div class="goal-plan">
         <span>{{ goal.targetDate ? `截止 ${goal.targetDate}` : '未设置截止日期' }}</span>
         <strong v-if="goal.status !== 'completed' && goal.monthlyNeeded !== null">每月建议 {{ money(goal.monthlyNeeded) }}</strong>

@@ -5,12 +5,9 @@ import com.example.app.dto.SavingsGoalRequest;
 import com.example.app.dto.SavingsGoalResponse;
 import com.example.app.dto.SavingsGoalEntryRequest;
 import com.example.app.dto.SavingsGoalEntryResponse;
-import com.example.app.entity.AccountEntity;
-import com.example.app.entity.AccountTypeEntity;
 import com.example.app.entity.SavingsGoalEntity;
 import com.example.app.entity.SavingsGoalEntryEntity;
 import com.example.app.mapper.AccountMapper;
-import com.example.app.mapper.AccountTypeMapper;
 import com.example.app.mapper.SavingsGoalMapper;
 import com.example.app.mapper.SavingsGoalEntryMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,27 +18,25 @@ import java.math.RoundingMode;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
+/** 储蓄目标为纯记录：不关联现金账户、不占用账户预留，仅通过存取记录跟踪进度。 */
 @Service
 public class SavingsGoalService {
+    private static final String DEFAULT_CURRENCY_CODE = "CNY";
     private final SavingsGoalMapper goals;
     private final SavingsGoalEntryMapper entries;
     private final AccountMapper accounts;
-    private final AccountTypeMapper types;
     private final AccountingIdempotencyService idempotency;
     private final Clock clock;
 
     @Autowired
-    public SavingsGoalService(SavingsGoalMapper goals, SavingsGoalEntryMapper entries, AccountMapper accounts, AccountTypeMapper types,
-        AccountingIdempotencyService idempotency) {
-        this(goals, entries, accounts, types, idempotency, Clock.system(ZoneId.of("Asia/Shanghai")));
+    public SavingsGoalService(SavingsGoalMapper goals, SavingsGoalEntryMapper entries, AccountMapper accounts, AccountingIdempotencyService idempotency) {
+        this(goals, entries, accounts, idempotency, Clock.system(ZoneId.of("Asia/Shanghai")));
     }
 
-    SavingsGoalService(SavingsGoalMapper goals, SavingsGoalEntryMapper entries, AccountMapper accounts, AccountTypeMapper types,
-        AccountingIdempotencyService idempotency, Clock clock) {
-        this.goals = goals; this.entries = entries; this.accounts = accounts; this.types = types; this.idempotency = idempotency; this.clock = clock;
+    SavingsGoalService(SavingsGoalMapper goals, SavingsGoalEntryMapper entries, AccountMapper accounts, AccountingIdempotencyService idempotency, Clock clock) {
+        this.goals = goals; this.entries = entries; this.accounts = accounts; this.idempotency = idempotency; this.clock = clock;
     }
 
     @Transactional(readOnly = true)
@@ -49,56 +44,37 @@ public class SavingsGoalService {
         var rows = goals.selectList(new LambdaQueryWrapper<SavingsGoalEntity>()
             .eq(SavingsGoalEntity::getUserId, userId).orderByDesc(SavingsGoalEntity::getId));
         if (rows.isEmpty()) return List.of();
-        var accountMap = accounts.selectByIds(rows.stream().map(SavingsGoalEntity::getAccountId).toList()).stream()
-            .filter(a -> Objects.equals(a.getUserId(), userId))
-            .collect(Collectors.toMap(AccountEntity::getId, Function.identity()));
-        var cashTypes = types.selectList(new LambdaQueryWrapper<AccountTypeEntity>().eq(AccountTypeEntity::getCode, "cash"))
-            .stream().map(AccountTypeEntity::getId).collect(Collectors.toSet());
         var balances = entries.balances(userId).stream()
             .collect(Collectors.toMap(SavingsGoalEntryMapper.Balance::goalId, SavingsGoalEntryMapper.Balance::amount));
-        Map<Long, BigDecimal> reserved = new HashMap<>();
-        rows.forEach(goal -> reserved.merge(goal.getAccountId(), balances.getOrDefault(goal.getId(), BigDecimal.ZERO), BigDecimal::add));
         LocalDate today = LocalDate.now(clock);
-        return rows.stream().map(goal -> response(goal, accountMap.get(goal.getAccountId()), cashTypes, today,
-            balances.getOrDefault(goal.getId(), BigDecimal.ZERO), reserved.get(goal.getAccountId()))).toList();
+        return rows.stream().map(goal -> response(goal, today, balances.getOrDefault(goal.getId(), BigDecimal.ZERO))).toList();
     }
 
     @Transactional
     public SavingsGoalResponse create(long userId, SavingsGoalRequest request) {
+        // 幂等请求并发去重依赖用户账务锁串行化。
         accounts.lockUserForWrite(userId);
         validate(request);
         return idempotency.execute(userId, "savings-goal", request.requestId(), request, SavingsGoalResponse.class, () -> {
-            var account = requireAccount(userId, request.accountId());
             var goal = new SavingsGoalEntity();
             goal.setUserId(userId);
-            fill(goal, request, account);
+            fill(goal, request);
             goals.insert(goal);
-            return response(goal, account, Set.of(account.getAccountTypeId()), LocalDate.now(clock), BigDecimal.ZERO, accounts.savingsReserved(account.getId()));
+            return response(goal, LocalDate.now(clock), BigDecimal.ZERO);
         });
     }
 
     @Transactional
     public SavingsGoalResponse update(long userId, long id, SavingsGoalRequest request) {
-        accounts.lockUserForWrite(userId);
         validate(request);
         var goal = requireGoal(userId, id);
-        var account = requireAccount(userId, request.accountId());
-        if (!Objects.equals(goal.getAccountId(), account.getId()) && entries.selectCount(
-            new LambdaQueryWrapper<SavingsGoalEntryEntity>().eq(SavingsGoalEntryEntity::getGoalId, id)
-                .isNotNull(SavingsGoalEntryEntity::getTransactionId)) > 0)
-            throw new IllegalArgumentException("请先取消流水中的目标关联，再更换账户");
-        if (!Objects.equals(goal.getCurrencyCode(), account.getCurrencyCode()) && entries.selectCount(
-            new LambdaQueryWrapper<SavingsGoalEntryEntity>().eq(SavingsGoalEntryEntity::getGoalId, id)) > 0)
-            throw new IllegalArgumentException("该目标已有存取记录，请选择相同币种的账户");
-        fill(goal, request, account);
+        fill(goal, request);
         goals.updateById(goal);
-        accounts.requireSavingsCovered(account.getId(), account.getCurrentBalance());
-        return response(goal, account, Set.of(account.getAccountTypeId()), LocalDate.now(clock), entries.savedAmount(id), accounts.savingsReserved(account.getId()));
+        return response(goal, LocalDate.now(clock), entries.savedAmount(id));
     }
 
     @Transactional
     public void delete(long userId, long id) {
-        accounts.lockUserForWrite(userId);
         requireGoal(userId, id);
         entries.delete(new LambdaQueryWrapper<SavingsGoalEntryEntity>().eq(SavingsGoalEntryEntity::getGoalId, id));
         goals.deleteById(id);
@@ -121,7 +97,6 @@ public class SavingsGoalService {
         accounts.lockUserForWrite(userId);
         var goal = requireGoal(userId, id);
         validateEntry(request);
-        var account = "deposit".equals(request.type()) ? requireAccount(userId, goal.getAccountId()) : null;
         return idempotency.execute(userId, "savings-goal-entry", request.requestId(), new EntryCommand(id, request),
             SavingsGoalEntryResponse.class, () -> {
                 BigDecimal saved = entries.savedAmount(id);
@@ -134,7 +109,6 @@ public class SavingsGoalService {
                 entry.setOccurredOn(request.occurredOn()); entry.setCreatedAt(LocalDateTime.now(clock));
                 entry.setRemark(request.remark() == null || request.remark().isBlank() ? null : request.remark().trim());
                 entries.insert(entry);
-                if ("deposit".equals(request.type())) accounts.requireSavingsCovered(account.getId(), account.getCurrentBalance());
                 return entryResponse(entry);
             });
     }
@@ -161,17 +135,6 @@ public class SavingsGoalService {
         return goal;
     }
 
-    private AccountEntity requireAccount(long userId, Long id) {
-        var account = id == null ? null : accounts.selectById(id);
-        if (account == null || !Objects.equals(account.getUserId(), userId) || !"active".equals(account.getStatus()))
-            throw new IllegalArgumentException("请选择本人启用的现金账户");
-        var type = types.selectById(account.getAccountTypeId());
-        if (type == null || !"cash".equals(type.getCode())) throw new IllegalArgumentException("储蓄目标只能关联现金账户");
-        if (account.getCurrencyCode() == null || !account.getCurrencyCode().matches("[A-Z]{3}"))
-            throw new IllegalArgumentException("请先设置账户币种");
-        return account;
-    }
-
     private void validate(SavingsGoalRequest request) {
         if (request.name() == null || request.name().isBlank() || request.name().trim().length() > 80)
             throw new IllegalArgumentException("请输入不超过80字的目标名称");
@@ -183,17 +146,16 @@ public class SavingsGoalService {
         if (request.remark() != null && request.remark().length() > 500) throw new IllegalArgumentException("备注最多500字");
     }
 
-    private void fill(SavingsGoalEntity goal, SavingsGoalRequest request, AccountEntity account) {
-        goal.setName(request.name().trim()); goal.setAccountId(account.getId()); goal.setCurrencyCode(account.getCurrencyCode());
+    private void fill(SavingsGoalEntity goal, SavingsGoalRequest request) {
+        goal.setName(request.name().trim());
+        if (goal.getCurrencyCode() == null) goal.setCurrencyCode(DEFAULT_CURRENCY_CODE);
         goal.setTargetAmount(request.targetAmount()); goal.setTargetDate(request.targetDate());
         goal.setRemark(request.remark() == null || request.remark().isBlank() ? null : request.remark().trim());
         goal.setUpdatedAt(LocalDateTime.now(clock));
         if (goal.getCreatedAt() == null) goal.setCreatedAt(goal.getUpdatedAt());
     }
 
-    private SavingsGoalResponse response(SavingsGoalEntity goal, AccountEntity account, Set<Long> cashTypes, LocalDate today, BigDecimal current, BigDecimal reserved) {
-        boolean available = account != null && "active".equals(account.getStatus()) && cashTypes.contains(account.getAccountTypeId())
-            && Objects.equals(goal.getCurrencyCode(), account.getCurrencyCode()) && account.getCurrentBalance() != null;
+    private SavingsGoalResponse response(SavingsGoalEntity goal, LocalDate today, BigDecimal current) {
         BigDecimal remaining = goal.getTargetAmount().subtract(current).max(BigDecimal.ZERO);
         BigDecimal percent = current.multiply(BigDecimal.valueOf(100)).divide(goal.getTargetAmount(), 2, RoundingMode.DOWN)
             .max(BigDecimal.ZERO).min(BigDecimal.valueOf(100));
@@ -202,9 +164,7 @@ public class SavingsGoalService {
         Integer months = goal.getTargetDate() == null || goal.getTargetDate().isBefore(today) ? null
             : (int) ChronoUnit.MONTHS.between(YearMonth.from(today), YearMonth.from(goal.getTargetDate())) + 1;
         BigDecimal monthly = months == null ? null : remaining.divide(BigDecimal.valueOf(months), 2, RoundingMode.UP);
-        return new SavingsGoalResponse(goal.getId(), goal.getName(), goal.getAccountId(), account == null ? null : account.getName(),
-            goal.getCurrencyCode(), goal.getTargetAmount(), goal.getTargetDate(), goal.getRemark(), available, current, remaining,
-            percent, status, months, monthly, today, available ? account.getCurrentBalance() : null, reserved,
-            available ? account.getCurrentBalance().subtract(reserved).max(BigDecimal.ZERO) : null);
+        return new SavingsGoalResponse(goal.getId(), goal.getName(), goal.getCurrencyCode(), goal.getTargetAmount(),
+            goal.getTargetDate(), goal.getRemark(), current, remaining, percent, status, months, monthly, today);
     }
 }

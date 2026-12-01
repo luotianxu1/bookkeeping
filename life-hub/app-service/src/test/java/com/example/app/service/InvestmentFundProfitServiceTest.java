@@ -89,8 +89,8 @@ class InvestmentFundProfitServiceTest {
     }
 
     /**
-     * 跨境基金按 T+2 结算：fund_type 实际值（东财 FTYPE"指数型-海外股票"）判定，
-     * 名称不含 QDII 也必须识别——最新净值日为昨天（两个交易日前之内）即视为已更新。
+     * 跨境基金 T+1 披露：fund_type 实际值（东财 FTYPE"指数型-海外股票"）判定，
+     * 名称不含 QDII 也必须识别。今天拿到昨日净值是正常披露节奏，昨日 day_profit 应计入今日。
      */
     @Test
     void crossBorderTodayProfitVisibleWhenLatestNavIsPreviousDay() throws Exception {
@@ -98,19 +98,20 @@ class InvestmentFundProfitServiceTest {
             seedProduct(db, "摩根标普500指数人民币A", "指数型-海外股票");
             seedPositionAndQuotes(db, LocalDate.now().minusDays(1));
             var metric = todayMetric(service(db).fundProfitPage(1L, null, "day", null, null));
-            assertNotNull(metric.getProfit(), "跨境基金最新净值为昨日（T+2 内）时今日收益应可见");
-            assertEquals(0, new BigDecimal("20").compareTo(metric.getProfit()));
+            assertNotNull(metric.getProfit(), "QDII 昨日净值为正常披露，今日收益应可见");
+            assertEquals(0, new BigDecimal("20").compareTo(metric.getProfit()),
+                "QDII 昨日净值已跟上 T-1 披露节奏，应取 day_profit=20，实际=" + metric.getProfit());
         }
     }
 
-    /** 跨境基金最新净值日早于 T+2 预期日（两个交易日前）时仍未跟上结算节奏，今日收益不可见。 */
+    /** 跨境基金最新净值日早于 T-1 预期日（上一交易日）时仍未跟上披露节奏，今日收益不可见。 */
     @Test
     void crossBorderTodayProfitHiddenWhenLatestNavOlderThanSettlementExpectation() throws Exception {
         try (var db = new AccountingDatabase()) {
             seedProduct(db, "摩根标普500指数人民币A", "指数型-海外股票");
             seedPositionAndQuotes(db, LocalDate.now().minusDays(3));
             var metric = todayMetric(service(db).fundProfitPage(1L, null, "day", null, null));
-            assertNull(metric.getProfit(), "跨境基金净值落后于 T+2 预期日时今日收益必须不可见");
+            assertNull(metric.getProfit(), "跨境基金净值落后于 T-1 预期日时今日收益必须不可见");
         }
     }
 
@@ -121,7 +122,9 @@ class InvestmentFundProfitServiceTest {
             seedProduct(db, "摩根标普500指数(QDII)人民币A", null);
             seedPositionAndQuotes(db, LocalDate.now().minusDays(1));
             var metric = todayMetric(service(db).fundProfitPage(1L, null, "day", null, null));
-            assertNotNull(metric.getProfit(), "fund_type 缺失时名称含 QDII 仍按 T+2 判定");
+            assertNotNull(metric.getProfit(), "fund_type 缺失时名称含 QDII 仍按 T-1 披露判定");
+            assertEquals(0, new BigDecimal("20").compareTo(metric.getProfit()),
+                "按名称兜底识别的 QDII 昨日净值同样计入今日");
         }
     }
 
@@ -137,11 +140,11 @@ class InvestmentFundProfitServiceTest {
     }
 
     /**
-     * 今天的净值尚未发布时，QDII 也不能拿上一净值日收益冒充今天，直接按 0 展示；
-     * 历史日期仍保留"最近已结算净值日"口径（见下面的 pastDate... 测试）。
+     * QDII 净值落后于 T-1 预期日（不只是今天的净值没出，连昨日净值都没出）时按 0 展示；
+     * 仅落后一天属正常披露，不算未更新。
      */
     @Test
-    void todayViewShowsZeroForCrossBorderFundWhenNavNotPublished() throws Exception {
+    void todayViewShowsZeroForCrossBorderFundWhenNavBehindExpectedDay() throws Exception {
         try (var db = new AccountingDatabase()) {
             db.seedCashAccounts();
             // 境内基金：净值已到今天（决定日视图锚定日 = 今天）
@@ -152,7 +155,42 @@ class InvestmentFundProfitServiceTest {
                 + "VALUES(1,?,?,1.1,'TEST')", LocalDate.now().minusDays(1), LocalDate.now().minusDays(1).atTime(23, 35));
             db.jdbc.update("INSERT INTO investment_price_quotes(product_id,quote_date,quote_time,close_price,source) "
                 + "VALUES(1,?,?,1.2,'TEST')", LocalDate.now(), LocalDate.now().atTime(23, 35));
-            // QDII（T+2）：最新净值停在昨天，今天的净值尚未发布
+            // QDII：最新净值停在前天，落后于 T-1 预期日（昨日）——真正未更新
+            db.jdbc.update("INSERT INTO investment_products(id,product_type,symbol,name,market,currency_code,unit_name,price_precision,fund_type) "
+                + "VALUES(2,'fund','270042','广发纳指ETF联接人民币A','FUND','CNY','份',4,'指数型-海外股票')");
+            seedPositionWithDayProfit(db, 2, 2, "15");
+            db.jdbc.update("INSERT INTO investment_price_quotes(product_id,quote_date,quote_time,close_price,source) "
+                + "VALUES(2,?,?,1.1,'TEST')", LocalDate.now().minusDays(3), LocalDate.now().minusDays(3).atTime(23, 35));
+            db.jdbc.update("INSERT INTO investment_price_quotes(product_id,quote_date,quote_time,close_price,source) "
+                + "VALUES(2,?,?,1.2,'TEST')", LocalDate.now().minusDays(2), LocalDate.now().minusDays(2).atTime(23, 35));
+
+            var page = service(db).fundProfitPage(1L, null, "day", null, null);
+            var qdii = page.getDetails().stream()
+                .filter(item -> "270042".equals(item.getProductSymbol()))
+                .findFirst()
+                .orElseThrow();
+            assertNotNull(qdii.getPeriodProfit(), "净值未更新时明细仍要有收益字段");
+            assertEquals(0, new BigDecimal("0").compareTo(qdii.getPeriodProfit()),
+                "净值落后于 T-1 预期日时 QDII 应按 0 展示，实际=" + qdii.getPeriodProfit());
+        }
+    }
+
+    /**
+     * 回归：顶部"今日"快捷项必须与日历"今天"格子、选中区间收益完全一致。
+     * 境内基金今天净值、QDII 昨日净值都已发布时，两者都应计入。
+     */
+    @Test
+    void todayMetricMatchesCalendarCellWithQdiiPreviousDayNav() throws Exception {
+        try (var db = new AccountingDatabase()) {
+            db.seedCashAccounts();
+            db.jdbc.update("INSERT INTO investment_products(id,product_type,symbol,name,market,currency_code,unit_name,price_precision,fund_type) "
+                + "VALUES(1,'fund','017994','境内混合基金','FUND','CNY','份',4,'混合型-偏股')");
+            seedPositionWithDayProfit(db, 1, 1, "20");
+            db.jdbc.update("INSERT INTO investment_price_quotes(product_id,quote_date,quote_time,close_price,source) "
+                + "VALUES(1,?,?,1.1,'TEST')", LocalDate.now().minusDays(1), LocalDate.now().minusDays(1).atTime(23, 35));
+            db.jdbc.update("INSERT INTO investment_price_quotes(product_id,quote_date,quote_time,close_price,source) "
+                + "VALUES(1,?,?,1.2,'TEST')", LocalDate.now(), LocalDate.now().atTime(23, 35));
+            // QDII：昨日净值正常披露（T-1），应计入今日
             db.jdbc.update("INSERT INTO investment_products(id,product_type,symbol,name,market,currency_code,unit_name,price_precision,fund_type) "
                 + "VALUES(2,'fund','270042','广发纳指ETF联接人民币A','FUND','CNY','份',4,'指数型-海外股票')");
             seedPositionWithDayProfit(db, 2, 2, "15");
@@ -162,13 +200,16 @@ class InvestmentFundProfitServiceTest {
                 + "VALUES(2,?,?,1.2,'TEST')", LocalDate.now().minusDays(1), LocalDate.now().minusDays(1).atTime(23, 35));
 
             var page = service(db).fundProfitPage(1L, null, "day", null, null);
-            var qdii = page.getDetails().stream()
-                .filter(item -> "270042".equals(item.getProductSymbol()))
+            var expected = new BigDecimal("35");
+            assertEquals(0, expected.compareTo(todayMetric(page).getProfit()),
+                "顶部今日应计入境内 20 + QDII 15，实际=" + todayMetric(page).getProfit());
+
+            var todayCell = page.getCalendarItems().stream()
+                .filter(item -> LocalDate.now().equals(item.getStartDate()))
                 .findFirst()
                 .orElseThrow();
-            assertNotNull(qdii.getPeriodProfit(), "今日净值未发布时明细仍要有收益字段");
-            assertEquals(0, new BigDecimal("0").compareTo(qdii.getPeriodProfit()),
-                "今日净值未发布时 QDII 应按 0 展示，实际=" + qdii.getPeriodProfit());
+            assertEquals(0, expected.compareTo(todayCell.getProfit()), "日历今天格子应与顶部一致");
+            assertEquals(0, expected.compareTo(page.getSelection().getProfit()), "选中区间收益应与顶部一致");
         }
     }
 
@@ -225,7 +266,8 @@ class InvestmentFundProfitServiceTest {
                 + "VALUES(1,'fund','270042','广发纳指ETF联接人民币A','FUND','CNY','份',4,'指数型-海外股票')");
             seedPositionWithDayProfit(db, 1, 1, "15");
             db.jdbc.update("UPDATE investment_positions SET created_at = ? WHERE id = 1", pastDate.minusDays(5).atStartOfDay());
-            LocalDate settledDate = pastDate.minusDays(1);
+            // 回看历史日时，该日的净值已结算，最新净值日就是 pastDate
+            LocalDate settledDate = pastDate;
             db.jdbc.update("INSERT INTO investment_price_quotes(product_id,quote_date,quote_time,close_price,source) "
                 + "VALUES(1,?,?,1.1,'TEST')", settledDate.minusDays(1), settledDate.minusDays(1).atTime(23, 35));
             db.jdbc.update("INSERT INTO investment_price_quotes(product_id,quote_date,quote_time,close_price,source) "

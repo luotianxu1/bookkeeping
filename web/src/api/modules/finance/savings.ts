@@ -3,13 +3,10 @@ import { financeRequest, requestDelete, requestGet, requestPost, requestPut } fr
 export interface SavingsGoal {
   id: number
   name: string
-  accountId: number
-  accountName: string | null
   currencyCode: string
   targetAmount: number
   targetDate: string | null
   remark: string | null
-  accountAvailable: boolean
   currentAmount: number
   remainingAmount: number
   progressPercent: number
@@ -17,14 +14,10 @@ export interface SavingsGoal {
   monthsRemaining: number | null
   monthlyNeeded: number | null
   asOfDate: string
-  accountBalance: number | null
-  accountReservedAmount: number
-  accountAvailableAmount: number | null
 }
 
 export interface SaveSavingsGoal {
   name: string
-  accountId: number
   targetAmount: number
   targetDate: string | null
   remark: string | null

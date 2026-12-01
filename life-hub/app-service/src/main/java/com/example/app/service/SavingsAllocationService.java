@@ -13,7 +13,7 @@ import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/** 调用方持有用户账务锁；流水分配、目标记录及现金余额在同一事务中提交。 */
+/** 储蓄目标分配为纯记录：不校验目标归属账户与币种，方向由流水类型或请求方向决定；调用方持有用户账务锁。 */
 @Service
 public class SavingsAllocationService {
     private final SavingsGoalMapper goals;
@@ -24,7 +24,8 @@ public class SavingsAllocationService {
     }
 
     public List<SavingsAllocation> allocations(long transactionId) {
-        return linkedEntries(transactionId).stream().map(e -> new SavingsAllocation(e.getGoalId(), e.getAmount())).toList();
+        return linkedEntries(transactionId).stream()
+            .map(e -> new SavingsAllocation(e.getGoalId(), e.getAmount(), e.getType())).toList();
     }
 
     private List<SavingsGoalEntryEntity> linkedEntries(long transactionId) {
@@ -33,10 +34,10 @@ public class SavingsAllocationService {
     }
 
     /** 替换本笔分配后再校验目标，避免修改流水时先撤销造成暂时负数。 */
-    public Set<Long> replace(long userId, long transactionId, TransactionEntity transaction, List<SavingsAllocation> requested) {
+    public void replace(long userId, long transactionId, TransactionEntity transaction, List<SavingsAllocation> requested) {
         var previous = linkedEntries(transactionId);
         List<SavingsAllocation> next = transaction == null ? List.of() : requested == null
-            ? previous.stream().map(e -> new SavingsAllocation(e.getGoalId(), e.getAmount())).toList() : requested;
+            ? previous.stream().map(e -> new SavingsAllocation(e.getGoalId(), e.getAmount(), e.getType())).toList() : requested;
         if (next.size() > 100) throw new IllegalArgumentException("单笔最多关联100个储蓄目标");
         Set<Long> affected = previous.stream().map(SavingsGoalEntryEntity::getGoalId).collect(Collectors.toSet());
         Set<Long> seen = new HashSet<>();
@@ -52,16 +53,12 @@ public class SavingsAllocationService {
             if (goal == null || !Objects.equals(goal.getUserId(), userId)) throw new IllegalArgumentException("储蓄目标不存在");
             boolean deposit;
             if ("transfer".equals(transaction.getType())) {
-                if (Objects.equals(goal.getAccountId(), transaction.getToAccountId())) deposit = true;
-                else if (Objects.equals(goal.getAccountId(), transaction.getFromAccountId())) deposit = false;
-                else throw new IllegalArgumentException("只能选择转出或转入账户关联的储蓄目标");
+                if (!"deposit".equals(allocation.direction()) && !"withdrawal".equals(allocation.direction()))
+                    throw new IllegalArgumentException("请选择转入计入或转出扣减的储蓄目标");
+                deposit = "deposit".equals(allocation.direction());
             } else {
-                if (!Objects.equals(goal.getAccountId(), transaction.getAccountId()))
-                    throw new IllegalArgumentException("储蓄目标必须关联本笔收支的现金账户");
                 deposit = "income".equals(transaction.getType());
             }
-            if (!Objects.equals(goal.getCurrencyCode(), transaction.getCurrencyCode()))
-                throw new IllegalArgumentException("目标与流水币种必须一致");
             if (deposit) deposits = deposits.add(allocation.amount()); else withdrawals = withdrawals.add(allocation.amount());
             var entry = new SavingsGoalEntryEntity();
             entry.setGoalId(goal.getId()); entry.setTransactionId(transactionId); entry.setType(deposit ? "deposit" : "withdrawal");
@@ -73,15 +70,12 @@ public class SavingsAllocationService {
             throw new IllegalArgumentException("目标计入或扣减总额不能超过本笔流水金额");
         entries.delete(new LambdaQueryWrapper<SavingsGoalEntryEntity>().eq(SavingsGoalEntryEntity::getTransactionId, transactionId));
         newEntries.forEach(entries::insert);
-        Set<Long> accountIds = new HashSet<>();
         for (Long goalId : affected) {
             var goal = goals.selectById(goalId);
             if (goal == null || !Objects.equals(goal.getUserId(), userId)) throw new IllegalArgumentException("储蓄目标不存在");
             BigDecimal saved = entries.savedAmount(goalId);
             if (saved.signum() < 0) throw new IllegalArgumentException("目标「" + goal.getName() + "」已存金额不足，请先调整关联存取记录");
             if (saved.compareTo(new BigDecimal("9999999999999999.99")) > 0) throw new IllegalArgumentException("目标已存金额超出可记录范围");
-            accountIds.add(goal.getAccountId());
         }
-        return accountIds;
     }
 }

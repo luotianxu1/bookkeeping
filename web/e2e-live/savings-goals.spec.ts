@@ -18,8 +18,6 @@ test('储蓄目标独立记录存取，同一账户的目标互不影响', async
   await expect(page.getByRole('heading', { name: '储蓄目标', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '新增储蓄目标', exact: true }).click()
   await page.getByLabel('目标名称', { exact: true }).fill('应急金')
-  await page.getByRole('button', { name: /关联现金账户/ }).click()
-  await page.getByRole('option', { name: /测试储蓄/ }).click()
   await page.getByLabel(/目标金额/).fill('0')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('目标金额')
@@ -45,9 +43,6 @@ test('储蓄目标独立记录存取，同一账户的目标互不影响', async
   expect((await replay.json()).data.id).toBe(goal.id)
   await page.getByRole('button', { name: '新增储蓄目标', exact: true }).click()
   await page.getByLabel('目标名称', { exact: true }).fill('买车基金')
-  await page.getByRole('button', { name: /关联现金账户/ }).click()
-  await expect(page.getByRole('option', { name: /测试储蓄/ })).toBeEnabled()
-  await page.getByRole('option', { name: /测试储蓄/ }).click()
   await page.getByLabel(/目标金额/).fill('400')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -79,12 +74,6 @@ test('储蓄目标独立记录存取，同一账户的目标互不影响', async
   for (const action of ['存入应急金', '取出应急金', '应急金存取记录', '修改应急金', '删除应急金'])
     await expect(page.getByRole('button', { name: action, exact: true })).toBeInViewport()
 
-  const foreignAccount = await page.request.post(`${api}/savings-goals`, { data: { ...payload, accountId: 3, requestId: randomUUID() } })
-  expect(foreignAccount.status()).toBe(400)
-  expect((await page.request.delete(`${api}/accounts/2`)).status()).toBe(400)
-  for (const change of [{ currencyCode: 'USD' }, { status: 'archived' }]) {
-    expect((await page.request.put(`${api}/accounts/2`, { data: { ...account, ...change } })).status()).toBe(400)
-  }
   const other = await browser.newContext({ baseURL: 'http://127.0.0.1:4176' })
   try {
     expect((await other.request.post('/auth-api/api/auth/login', { data: { username: 'live-user-2', password: 'live-test-password' } })).status()).toBe(200)
@@ -160,7 +149,6 @@ test('储蓄目标独立记录存取，同一账户的目标互不影响', async
   await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await expect(page.getByRole('article')).toHaveCount(1)
   await expect(secondCard).toContainText('已存 ¥50.00')
-  expect((await page.request.delete(`${api}/accounts/2`)).status()).toBe(400)
   await page.getByRole('button', { name: '删除买车基金', exact: true }).click()
   await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await expect(page.getByText('暂无储蓄目标', { exact: true })).toBeVisible()

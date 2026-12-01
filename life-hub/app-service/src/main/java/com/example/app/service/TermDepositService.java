@@ -193,7 +193,6 @@ public class TermDepositService {
                 var cash=requireAccount(userId,opening.getCashAccountId(),"cash",d.getCurrencyCode());
                 voidTransaction(userId,opening.getPrincipalTransactionId());
                 credit(cash.getId(),d.getPrincipal());
-                accounts.requireSavingsCovered(cash.getId(),accounts.selectById(cash.getId()).getCurrentBalance());
             }
             opening.setReversedAt(now()); operations.updateById(opening);
             d.setStatus("voided"); d.setUpdatedAt(now()); deposits.updateById(d);

@@ -96,10 +96,6 @@ const saving = ref(false)
 const savingsGoals = ref<SavingsGoal[]>([])
 const outgoingAllocations = ref<SavingsAllocationDraft[]>([])
 const incomingAllocations = ref<SavingsAllocationDraft[]>([])
-const eligibleOutgoingGoals = computed(() => savingsGoals.value.filter(goal => goal.accountId === (entryType.value === '转账' ? transferOutAccount.value : accountId.value)))
-const eligibleIncomingGoals = computed(() => savingsGoals.value.filter(goal => goal.accountId === (entryType.value === '转账' ? transferInAccount.value : accountId.value)))
-const currentReserved = computed(() => savingsGoals.value.filter(goal => goal.accountId === accountId.value).reduce((sum, goal) => sum + Number(goal.currentAmount), 0))
-const currentAvailable = computed(() => Math.max(0, Number(selectedAccount.value?.currentBalance ?? 0) - currentReserved.value))
 const showFeedbackModal = ref(false)
 const feedbackMessage = ref('')
 const feedbackType = ref<'success' | 'error'>('success')
@@ -242,8 +238,8 @@ async function loadEntryOptions() {
     if (editingTransactionId.value) {
       const allocations = await getTransactionSavingsAllocations(editingTransactionId.value)
       const rows = allocations.map(item => ({ goalId: item.goalId, amount: String(item.amount) }))
-      incomingAllocations.value = rows.filter(row => entryType.value !== '支出' && eligibleIncomingGoals.value.some(goal => goal.id === row.goalId))
-      outgoingAllocations.value = rows.filter(row => entryType.value !== '收入' && eligibleOutgoingGoals.value.some(goal => goal.id === row.goalId))
+      incomingAllocations.value = rows.filter(row => allocations.find(a => a.goalId === row.goalId)?.direction === 'deposit')
+      outgoingAllocations.value = rows.filter(row => allocations.find(a => a.goalId === row.goalId)?.direction === 'withdrawal')
     }
     formReady.value = true
   } catch (error) {
@@ -267,7 +263,9 @@ function allocationsForSave(amount: number) {
     }
     if (total > Math.round(amount * 100)) throw new Error('目标计入或扣减总额不能超过本笔流水金额')
   }
-  return [...outgoing, ...incoming].map(row => ({ goalId: row.goalId!, amount: Number(row.amount) }))
+  // 储蓄目标为纯记录：扣减列表方向为 withdrawal，计入列表方向为 deposit，转账依赖该方向。
+  return [...outgoing.map(row => ({ goalId: row.goalId!, amount: Number(row.amount), direction: 'withdrawal' as const })),
+    ...incoming.map(row => ({ goalId: row.goalId!, amount: Number(row.amount), direction: 'deposit' as const }))]
 }
 
 async function loadCashAccounts() {
@@ -619,8 +617,7 @@ function syncActiveLeafCategory(parentId: number, preferredCategoryId: number | 
           :disabled="loading || accountSelectOptions.length === 0"
         />
       </div>
-      <p v-if="currentReserved > 0" class="expense-reservation-hint">当前可用 {{ formatAccountBalance(currentAvailable) }} · 目标预留 {{ formatAccountBalance(currentReserved) }}</p>
-      <SavingsAllocationFields v-if="entryType === '收入'" v-model="incomingAllocations" :goals="eligibleIncomingGoals" label="计入储蓄目标" :show-optional="false" :disabled="loading || saving" />
+      <SavingsAllocationFields v-if="entryType === '收入'" v-model="incomingAllocations" :goals="savingsGoals" label="计入储蓄目标" :show-optional="false" :disabled="loading || saving" />
       <div class="expense-divider"></div>
       <div class="expense-info-row">
         <span>时间</span>
@@ -651,7 +648,7 @@ function syncActiveLeafCategory(parentId: number, preferredCategoryId: number | 
             aria-label="标记为摄影支出"
           />
         </label>
-        <SavingsAllocationFields v-model="outgoingAllocations" :goals="eligibleOutgoingGoals" label="扣减储蓄目标" :show-optional="false" :disabled="loading || saving" />
+        <SavingsAllocationFields v-model="outgoingAllocations" :goals="savingsGoals" label="扣减储蓄目标" :show-optional="false" :disabled="loading || saving" />
       </div>
       <button v-if="entryType === '支出'" type="button" class="expense-more-button" @click="showMore = !showMore">
         {{ showMore ? '收起' : '更多' }}
@@ -682,8 +679,8 @@ function syncActiveLeafCategory(parentId: number, preferredCategoryId: number | 
           :disabled="loading || accountSelectOptions.length === 0"
         />
       </div>
-      <SavingsAllocationFields v-model="outgoingAllocations" :goals="eligibleOutgoingGoals" label="转出扣减目标" :show-optional="false" :disabled="loading || saving" />
-      <SavingsAllocationFields v-model="incomingAllocations" :goals="eligibleIncomingGoals" label="转入计入目标" :show-optional="false" :disabled="loading || saving" />
+      <SavingsAllocationFields v-model="outgoingAllocations" :goals="savingsGoals" label="转出扣减目标" :show-optional="false" :disabled="loading || saving" />
+      <SavingsAllocationFields v-model="incomingAllocations" :goals="savingsGoals" label="转入计入目标" :show-optional="false" :disabled="loading || saving" />
       <div class="expense-divider"></div>
       <div class="expense-info-row">
         <span>时间</span>

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 
 const api = '/finance-api/api/finance'
 
-test('记一笔可分配多个储蓄目标，扣减可选且账户余额受预留保护', async ({ page }, testInfo) => {
+test('记一笔可分配多个储蓄目标，扣减可选且不影响账户余额', async ({ page }, testInfo) => {
   await page.goto('/login')
   await page.getByPlaceholder('请输入用户名').fill('live-user-1')
   await page.getByPlaceholder('请输入密码').fill('live-test-password')
@@ -12,7 +12,7 @@ test('记一笔可分配多个储蓄目标，扣减可选且账户余额受预�
   const account = (await (await page.request.get(`${api}/accounts/1`)).json()).data
   const initial = Number(account.currentBalance)
   const createGoal = async (name: string) => {
-    const response = await page.request.post(`${api}/savings-goals`, { data: { name, accountId: account.id,
+    const response = await page.request.post(`${api}/savings-goals`, { data: { name,
       targetAmount: 1000, targetDate: null, remark: null, requestId: randomUUID() } })
     expect(response.status()).toBe(200)
     return (await response.json()).data
@@ -52,7 +52,10 @@ test('记一笔可分配多个储蓄目标，扣减可选且账户余额受预�
   const incomeResponse = await save()
   const income = (await incomeResponse.json()).data
   const payload = incomeResponse.request().postDataJSON()
-  expect(payload.savingsAllocations).toEqual([{ goalId: emergency.id, amount: 300 }, { goalId: travel.id, amount: 200 }])
+  expect(payload.savingsAllocations).toEqual([
+    { goalId: emergency.id, amount: 300, direction: 'deposit' },
+    { goalId: travel.id, amount: 200, direction: 'deposit' },
+  ])
   expect((await page.request.post(`${api}/transactions`, { data: payload })).status()).toBe(200)
   await money(initial + 500, 300, 200)
 
@@ -72,27 +75,30 @@ test('记一笔可分配多个储蓄目标，扣减可选且账户余额受预�
   await save(200, 'PUT')
   await money(450, 250, 200)
 
+  // 目标为纯记录：支出扣减可选且不影响账户余额，任何账户余额下都可保存。
   await enter('expense', '50')
-  await save(400)
-  await expect(page.getByText(/还需从目标释放 50.00/)).toBeVisible()
+  const expense = (await (await save()).json()).data
+  await money(400, 250, 200)
+  const expenseEditUrl = `/finance/entry/expense?transactionId=${expense.id}&type=expense&amount=50&accountId=${account.id}&categoryId=2&occurredAt=2026-11-07T12:00:00`
+  await page.goto(expenseEditUrl)
+  await page.getByRole('button', { name: '更多', exact: true }).click()
   await page.getByRole('button', { name: '添加扣减储蓄目标', exact: true }).click()
   await page.getByRole('button', { name: /^扣减储蓄目标 1 / }).click()
   await page.getByRole('option', { name: /预留应急金/ }).click()
   await page.getByLabel('扣减储蓄目标金额 1', { exact: true }).fill('50')
   await page.screenshot({ path: testInfo.outputPath('expense-allocation.png'), animations: 'disabled' })
-  const expense = (await (await save()).json()).data
+  await save(200, 'PUT')
   await money(400, 200, 200)
-  expect((await page.request.put(`${api}/accounts/${account.id}`, { data: { ...await readAccount(), currentBalance: 399 } })).status()).toBe(400)
   expect((await page.request.post(`${api}/transactions`, { data: { userId: 1, type: 'transfer', amount: 1,
-    fromAccountId: account.id, toAccountId: 2, occurredAt: '2026-11-07T12:00:00', requestId: randomUUID() } })).status()).toBe(400)
+    fromAccountId: account.id, toAccountId: 2, occurredAt: '2026-11-07T12:00:00', requestId: randomUUID() } })).status()).toBe(200)
   expect((await page.request.post(`${api}/savings-goals/${emergency.id}/entries`, { data: { type: 'deposit', amount: 1,
-    occurredOn: '2026-11-07', remark: null, requestId: randomUUID() } })).status()).toBe(400)
-  await money(400, 200, 200)
+    occurredOn: '2026-11-07', remark: null, requestId: randomUUID() } })).status()).toBe(200)
+  await money(399, 201, 200)
   expect((await page.request.delete(`${api}/transactions/${expense.id}?userId=1`)).status()).toBe(200)
-  await money(450, 250, 200)
+  await money(449, 251, 200)
   expect((await page.request.delete(`${api}/transactions/${ordinaryExpense.id}?userId=1`)).status()).toBe(200)
   expect((await page.request.delete(`${api}/transactions/${income.id}?userId=1`)).status()).toBe(200)
-  await money(initial, 0, 0)
+  await money(initial - 1, 251, 200)
   expect((await page.request.delete(`${api}/savings-goals/${emergency.id}`)).status()).toBe(200)
   expect((await page.request.delete(`${api}/savings-goals/${travel.id}`)).status()).toBe(200)
 })

@@ -89,12 +89,11 @@
   transform: translateY(1px) rotate(225deg);
 }
 
+/* 菜单传送至 body（fixed 定位）：层级需高于页面所有浮层（CommonFeedback/CommonSelect 为 130），
+   避免被记账页滚动区裁剪或被底部数字键盘遮挡；left/width/top 由组件内联样式给出。 */
 .expense-inline-select-menu {
-  position: absolute;
-  z-index: 30;
-  top: calc(100% + var(--space-6));
-  right: 0;
-  width: 100%;
+  position: fixed;
+  z-index: 140;
   max-height: 240px;
   overflow-y: auto;
   padding: var(--space-6);

@@ -613,7 +613,7 @@ export interface SaveCategoryParams {
 }
 
 export interface CreateTransactionParams {
-  savingsAllocations?: { goalId: number; amount: number }[]
+  savingsAllocations?: { goalId: number; amount: number; direction?: 'deposit' | 'withdrawal' }[]
   requestId?: string
   userId: number
   type: TransactionType

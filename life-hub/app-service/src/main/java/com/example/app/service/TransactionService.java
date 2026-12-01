@@ -402,15 +402,14 @@ public class TransactionService {
     private void applyFinancialChange(TransactionEntity transaction, Map<Long, BigDecimal> before,
         List<SavingsAllocation> allocations, boolean voiding) {
         var after = voiding ? Map.<Long, BigDecimal>of() : cashEffects(transaction);
+        savings.replace(transaction.getUserId(), transaction.getId(), voiding ? null : transaction, allocations);
         Set<Long> accountIds = new java.util.HashSet<>(before.keySet());
         accountIds.addAll(after.keySet());
-        accountIds.addAll(savings.replace(transaction.getUserId(), transaction.getId(), voiding ? null : transaction, allocations));
         var deltas = new LinkedHashMap<Long, BigDecimal>();
         for (Long accountId : accountIds) {
             var account = requireOwnedAccount(transaction.getUserId(), accountId);
             BigDecimal delta = after.getOrDefault(accountId, BigDecimal.ZERO).subtract(before.getOrDefault(accountId, BigDecimal.ZERO));
             BigDecimal balanceAfter = currentBalanceOf(account).add(delta);
-            accountMapper.requireSavingsCovered(accountId, balanceAfter);
             if (balanceAfter.signum() < 0 && delta.signum() < 0) throw new IllegalArgumentException("账户余额不足");
             deltas.put(accountId, delta);
         }

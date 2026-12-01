@@ -27,8 +27,7 @@ class AccountReadServiceTest {
             db.mapper(HumanRelationRecordMapper.class), db.mapper(InvestmentAutoInvestPlanMapper.class),
             db.mapper(InvestmentPositionMapper.class), db.mapper(InvestmentTransactionMapper.class),
             db.mapper(InvestmentDividendRecordMapper.class), db.mapper(TransactionMapper.class),
-            db.mapper(RenewalSubscriptionMapper.class), gold, db.jdbc, mock(ToolServiceClient.class), self -> Set.of(self, 2L),
-            db.mapper(SavingsGoalMapper.class));
+            db.mapper(RenewalSubscriptionMapper.class), gold, db.jdbc, mock(ToolServiceClient.class), self -> Set.of(self, 2L));
     }
 
     @Test void accountHttpReadsRejectBlankScopesAndPreserveSelfAndFamilyIsolation() throws Exception {

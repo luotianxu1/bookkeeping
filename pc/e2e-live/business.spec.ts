@@ -59,7 +59,7 @@ test('PC cookie login, expense posting, idempotent retry and foreign user isolat
   ).toBeVisible()
 })
 
-test('PC savings reserves funds and opens records in a standalone page', async ({
+test('PC savings tracks goal records and opens records in a standalone page', async ({
   page,
 }, testInfo) => {
   await login(page)
@@ -69,8 +69,6 @@ test('PC savings reserves funds and opens records in a standalone page', async (
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('目标名称', { exact: true }).fill('桌面储蓄目标')
   await dialog.getByLabel('目标金额', { exact: false }).fill('500')
-  await dialog.getByRole('combobox', { name: '关联现金账户' }).click()
-  await page.getByRole('option', { name: /测试现金/ }).click()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   const row = page.getByRole('row').filter({ hasText: '桌面储蓄目标' })

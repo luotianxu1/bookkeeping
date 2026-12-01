@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 
 const api = '/finance-api/api/finance'
-test('定期存单贯通账户资产、目标预留、到期提醒、续存和撤销', async ({ page, browser }, testInfo) => {
+test('定期存单贯通账户资产、目标扣减、到期提醒、续存和撤销', async ({ page, browser }, testInfo) => {
   test.setTimeout(90_000)
   expect((await page.request.get(`${api}/term-deposits`)).status()).toBe(401)
   await page.goto('/login')
@@ -21,7 +21,7 @@ test('定期存单贯通账户资产、目标预留、到期提醒、续存和�
   const interestCategory = await addIncomeCategory('存款利息', incomeParent.id)
   const otherInterestCategory = await addIncomeCategory('其他利息', incomeParent.id)
   const cash = (await (await page.request.post(`${api}/accounts`, { data: { userId: 1, accountTypeId: 1, name: '存单专用现金', currentBalance: 1000, includeInNetWorth: true } })).json()).data
-  const goal = (await (await page.request.post(`${api}/savings-goals`, { data: { name: '定期预留目标', accountId: cash.id, targetAmount: 1000, requestId: randomUUID() } })).json()).data
+  const goal = (await (await page.request.post(`${api}/savings-goals`, { data: { name: '定期预留目标', targetAmount: 1000, requestId: randomUUID() } })).json()).data
   expect((await page.request.post(`${api}/savings-goals/${goal.id}/entries`, { data: { type: 'deposit', amount: 500, occurredOn: today, requestId: randomUUID() } })).status()).toBe(200)
   const balance = async (id: number) => Number((await (await page.request.get(`${api}/accounts/${id}`)).json()).data.currentBalance)
   const assets = async () => Number((await (await page.request.get(`${api}/accounts/overview?userId=1`)).json()).data.totalAssets)
@@ -55,8 +55,7 @@ test('定期存单贯通账户资产、目标预留、到期提醒、续存和�
   await expect(categoryList.getByRole('option', { name: '存单理财', exact: true })).toHaveCount(0)
   await expect(categoryList.getByRole('option', { name: '测试餐饮', exact: true })).toHaveCount(0)
   await categoryList.getByRole('option', { name: '存单理财 / 存款利息', exact: true }).click()
-  await submit('保存', '/term-deposits', 400)
-  await expect(page.getByRole('alert')).toContainText('释放 300.00')
+  // 目标为纯记录：扣减可选，直接带扣减创建存单。
   await page.getByRole('button', { name: '添加扣减储蓄目标', exact: true }).click()
   await page.getByLabel('扣减储蓄目标金额 1', { exact: true }).fill('300')
   await page.setViewportSize({ width: 375, height: 812 })

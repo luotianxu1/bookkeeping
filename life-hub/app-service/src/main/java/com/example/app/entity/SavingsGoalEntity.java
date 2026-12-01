@@ -11,7 +11,6 @@ import java.time.LocalDateTime;
 public class SavingsGoalEntity {
     @TableId(type = IdType.AUTO) private Long id;
     private Long userId;
-    private Long accountId;
     private String name;
     private BigDecimal targetAmount;
     private String currencyCode;
