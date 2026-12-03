@@ -387,7 +387,7 @@ function formatSignedCurrency(value: number) {
 }
 
 // 基金当日净值是否待更新：优先用后端按交易日历与结算节奏算出的 quoteUpToDate
-// （普通基金=今日净值，QDII 按 T+2 只要求两个交易日前）；字段缺失时回退本地日期比对。
+// （普通基金=今日净值，QDII 按 T-1 要求上一交易日净值）；字段缺失时回退本地日期比对。
 function isFundQuoteStale(position: InvestmentPosition) {
   if (position.productType !== 'fund' || position.subscriptionStatus === 'pending') {
     return false

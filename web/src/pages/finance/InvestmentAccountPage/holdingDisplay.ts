@@ -65,12 +65,15 @@ function getTodayIsoDate() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }
 
-// 基金当日净值是否待更新：以净值归属日期（quoteDate）为准，不是今天就说明
-// 当日净值尚未发布（QDII 常规滞后、数据源延迟），不能把最近一次（可能是昨日）
-// 净值涨跌当作今日盈亏展示。
+// 基金当日净值是否待更新：优先用后端按交易日历与结算节奏算出的 quoteUpToDate
+// （普通基金=今日净值；QDII 净值 T+1 披露，今天拿到上一交易日净值即视为已更新）。
+// 字段缺失时回退本地日期比对，避免把明显过期的净值涨跌当成今日盈亏。
 export function isFundQuoteStale(position: InvestmentPosition) {
   if (position.productType !== 'fund' || isPendingSubscription(position)) {
     return false
+  }
+  if (position.quoteUpToDate === true || position.quoteUpToDate === false) {
+    return !position.quoteUpToDate
   }
   const quoteDate = position.quoteDate?.trim()
   return !quoteDate || quoteDate.slice(0, 10) !== getTodayIsoDate()
