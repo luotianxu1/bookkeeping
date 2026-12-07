@@ -46,6 +46,7 @@ import {
   normalizeDateTimeLocal,
   nullableText,
   orderTypeLabel,
+  netProfitClass,
   parseAmount,
   roundAmount,
   typeOptions,
@@ -653,6 +654,29 @@ type DesktopRow = (typeof filteredOrders.value)[number]
         </template>
       </el-table-column>
       <!-- @vue-generic {DesktopRow} -->
+      <el-table-column label="成本" min-width="120">
+        <template #default="{ row }: { row: DesktopRow }">
+          <el-tooltip
+            v-if="(row.totalCost ?? 0) > 0"
+            placement="top"
+          >
+            <template #content>
+              <div v-for="cost in row.costs" :key="cost.id">
+                {{ formatDateTime(cost.occurredAt) }} · {{ formatCurrency(cost.amount) }}{{ cost.remark ? ` · ${cost.remark}` : '' }}
+              </div>
+            </template>
+            <span>{{ formatCurrency(row.totalCost) }}</span>
+          </el-tooltip>
+          <span v-else>—</span>
+        </template>
+      </el-table-column>
+      <!-- @vue-generic {DesktopRow} -->
+      <el-table-column label="净利润" min-width="120">
+        <template #default="{ row }: { row: DesktopRow }">
+          <span :class="netProfitClass(row.netProfit)">{{ formatCurrency(row.netProfit ?? 0) }}</span>
+        </template>
+      </el-table-column>
+      <!-- @vue-generic {DesktopRow} -->
       <el-table-column label="状态" min-width="100">
         <template #default="{ row }: { row: DesktopRow }">
           {{ finalStatusLabel(row) }}
@@ -877,3 +901,19 @@ type DesktopRow = (typeof filteredOrders.value)[number]
     </CommonModal>
   </section>
 </template>
+
+<style scoped>
+.is-profit {
+  color: var(--el-color-danger);
+  font-weight: 600;
+}
+
+.is-loss {
+  color: var(--el-color-success);
+  font-weight: 600;
+}
+
+.is-zero {
+  color: var(--el-text-color-placeholder);
+}
+</style>

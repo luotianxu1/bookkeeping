@@ -51,6 +51,7 @@ export function buildTransactionDayGroups(
           accountId: transaction.accountId,
         accountName: transaction.accountName,
         photographyExpense: transaction.photographyExpense ?? false,
+        photographyOrderId: transaction.photographyOrderId ?? null,
         remark: transaction.remark,
           type: transaction.type,
           rawAmount: Number(transaction.amount ?? 0),

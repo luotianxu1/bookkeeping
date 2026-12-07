@@ -61,6 +61,7 @@ let requestSerial = 0
 const summary = computed(() => overview.value?.summary ?? null)
 const netProfitValue = computed(() => Number(summary.value?.netProfit ?? 0))
 const totalCostValue = computed(() => Number(summary.value?.totalCostAmount ?? 0))
+const unlinkedCostValue = computed(() => Number(summary.value?.unlinkedCostAmount ?? 0))
 const orders = computed(() =>
   viewMode.value === 'calendar'
     ? calendarOrders.value
@@ -396,7 +397,9 @@ type OrderRow = (typeof orders.value)[number]
         },
         {
           label: '摄影成本',
-          value: formatCurrency(totalCostValue),
+          value: unlinkedCostValue > 0
+            ? `${formatCurrency(totalCostValue)}（未关联 ${formatCurrency(unlinkedCostValue)}）`
+            : formatCurrency(totalCostValue),
         },
         {
           label: '净利润',

@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -144,12 +145,30 @@ public class PhotographyAccountingService {
         BigDecimal amount,
         LocalDateTime occurredAt,
         Long accountId,
-        String remark
+        String remark,
+        Long orderId
     ) {
     }
 
     /** 查询指定周期内手动勾选为摄影支出的成本流水（与分类无关） */
     public List<PhotographyCostView> listPhotographyCosts(Long userId, LocalDateTime start, LocalDateTime end) {
+        return listPhotographyCosts(userId, start, end, null);
+    }
+
+    /** 按摄影订单查询关联成本流水；orderIds 为空返回空列表 */
+    public List<PhotographyCostView> listPhotographyCostsByOrders(Long userId, Collection<Long> orderIds) {
+        if (userId == null || orderIds == null || orderIds.isEmpty()) {
+            return List.of();
+        }
+        return listPhotographyCosts(userId, null, null, orderIds);
+    }
+
+    private List<PhotographyCostView> listPhotographyCosts(
+        Long userId,
+        LocalDateTime start,
+        LocalDateTime end,
+        Collection<Long> orderIds
+    ) {
         if (userId == null) {
             return List.of();
         }
@@ -158,6 +177,7 @@ public class PhotographyAccountingService {
             .eq(TransactionEntity::getPhotographyExpense, true)
             .eq(TransactionEntity::getType, TYPE_EXPENSE)
             .eq(TransactionEntity::getStatus, STATUS_NORMAL)
+            .in(orderIds != null, TransactionEntity::getPhotographyOrderId, orderIds)
             .ge(start != null, TransactionEntity::getOccurredAt, start)
             .lt(end != null, TransactionEntity::getOccurredAt, end)
             .orderByAsc(TransactionEntity::getOccurredAt))
@@ -167,8 +187,20 @@ public class PhotographyAccountingService {
                 transaction.getAmount(),
                 transaction.getOccurredAt(),
                 transaction.getAccountId(),
-                transaction.getRemark()))
+                transaction.getRemark(),
+                transaction.getPhotographyOrderId()))
             .toList();
+    }
+
+    /** 删除摄影订单前解除成本流水的关联（流水保留为未关联摄影支出） */
+    public void clearOrderLinks(Long userId, Long orderId) {
+        if (userId == null || orderId == null) {
+            return;
+        }
+        transactionMapper.update(null, new LambdaUpdateWrapper<TransactionEntity>()
+            .eq(TransactionEntity::getUserId, userId)
+            .eq(TransactionEntity::getPhotographyOrderId, orderId)
+            .set(TransactionEntity::getPhotographyOrderId, null));
     }
 
     private CategoryEntity ensurePhotographyIncomeCategory(Long userId) {

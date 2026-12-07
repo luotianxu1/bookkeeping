@@ -323,6 +323,8 @@ export interface Transaction {
   categoryColor?: string | null
   /** 支出流水上的摄影支出标记 */
   photographyExpense?: boolean
+  /** 勾选摄影支出时可选关联的摄影订单ID */
+  photographyOrderId?: number | null
   fromAccountId?: number | null
   fromAccountName?: string | null
   toAccountId?: number | null
@@ -625,6 +627,8 @@ export interface CreateTransactionParams {
   categoryId?: number
   // 支出流水可勾选，计入摄影订单总览成本
   photographyExpense?: boolean
+  // 勾选摄影支出时可选择归属的摄影订单（可选）
+  photographyOrderId?: number | null
   // 转账流水必填
   fromAccountId?: number
   // 转账流水必填

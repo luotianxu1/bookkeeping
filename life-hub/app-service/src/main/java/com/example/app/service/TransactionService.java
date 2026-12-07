@@ -23,6 +23,7 @@ import com.example.app.mapper.CategoryMapper;
 import com.example.app.mapper.DebtRecordMapper;
 import com.example.app.mapper.HumanRelationRecordMapper;
 import com.example.app.mapper.TransactionMapper;
+import com.example.tool.mapper.PhotographyOrderMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -85,6 +86,7 @@ public class TransactionService {
     private final CategoryMapper categoryMapper;
     private final DebtRecordMapper debtRecordMapper;
     private final HumanRelationRecordMapper humanRelationRecordMapper;
+    private final PhotographyOrderMapper photographyOrderMapper;
 
     public TransactionService(
         TransactionMapper transactionMapper,
@@ -94,7 +96,8 @@ public class TransactionService {
         DebtRecordMapper debtRecordMapper,
         HumanRelationRecordMapper humanRelationRecordMapper,
         AccountingIdempotencyService idempotency,
-        SavingsAllocationService savings
+        SavingsAllocationService savings,
+        PhotographyOrderMapper photographyOrderMapper
     ) {
         this.idempotency = idempotency;
         this.savings = savings;
@@ -104,6 +107,7 @@ public class TransactionService {
         this.categoryMapper = categoryMapper;
         this.debtRecordMapper = debtRecordMapper;
         this.humanRelationRecordMapper = humanRelationRecordMapper;
+        this.photographyOrderMapper = photographyOrderMapper;
     }
 
     public List<TransactionResponse> list(Long userId, String type, Long accountId) {
@@ -266,7 +270,9 @@ public class TransactionService {
         entity.setCurrencyCode(account.getCurrencyCode());
         entity.setAccountId(account.getId());
         entity.setCategoryId(category.getId());
-        entity.setPhotographyExpense(normalizePhotographyExpense(type, request.getPhotographyExpense()));
+        Long photographyOrderId = normalizePhotographyOrderId(request.getUserId(), type, request.getPhotographyOrderId());
+        entity.setPhotographyOrderId(photographyOrderId);
+        entity.setPhotographyExpense(normalizePhotographyExpense(type, request.getPhotographyExpense(), photographyOrderId));
         entity.setTitle(buildTitle(request, category));
         entity.setRemark(request.getRemark());
         entity.setOccurredAt(request.getOccurredAt());
@@ -300,6 +306,7 @@ public class TransactionService {
         entity.setFromAccountId(fromAccount.getId());
         entity.setToAccountId(toAccount.getId());
         entity.setPhotographyExpense(false);
+        entity.setPhotographyOrderId(null);
         entity.setTitle(buildTransferTitle(request, fromAccount, toAccount));
         entity.setRemark(request.getRemark());
         entity.setOccurredAt(request.getOccurredAt());
@@ -335,6 +342,7 @@ public class TransactionService {
             transaction.setFromAccountId(fromAccount.getId());
             transaction.setToAccountId(toAccount.getId());
             transaction.setPhotographyExpense(false);
+            transaction.setPhotographyOrderId(null);
             transaction.setTitle(buildTransferTitle(request, fromAccount, toAccount));
             transaction.setRemark(request.getRemark());
             transaction.setOccurredAt(request.getOccurredAt());
@@ -352,7 +360,9 @@ public class TransactionService {
         transaction.setCurrencyCode(account.getCurrencyCode());
         transaction.setAccountId(account.getId());
         transaction.setCategoryId(category.getId());
-        transaction.setPhotographyExpense(normalizePhotographyExpense(newType, request.getPhotographyExpense()));
+        Long photographyOrderId = normalizePhotographyOrderId(request.getUserId(), newType, request.getPhotographyOrderId());
+        transaction.setPhotographyOrderId(photographyOrderId);
+        transaction.setPhotographyExpense(normalizePhotographyExpense(newType, request.getPhotographyExpense(), photographyOrderId));
         transaction.setFromAccountId(null);
         transaction.setToAccountId(null);
         transaction.setTitle(buildTitle(request, category));
@@ -441,8 +451,21 @@ public class TransactionService {
         throw new IllegalArgumentException("流水类型仅支持支出、收入或转账");
     }
 
-    private boolean normalizePhotographyExpense(String type, Boolean value) {
-        return TYPE_EXPENSE.equals(type) && Boolean.TRUE.equals(value);
+    private boolean normalizePhotographyExpense(String type, Boolean value, Long photographyOrderId) {
+        // 关联了具体摄影订单的支出一律视为摄影支出
+        return TYPE_EXPENSE.equals(type) && (Boolean.TRUE.equals(value) || photographyOrderId != null);
+    }
+
+    /** 摄影支出可选关联订单：仅支出流水允许，订单必须存在且归属当前用户；非支出一律清空。 */
+    private Long normalizePhotographyOrderId(Long userId, String type, Long orderId) {
+        if (!TYPE_EXPENSE.equals(type) || orderId == null) {
+            return null;
+        }
+        var order = photographyOrderMapper.selectById(orderId);
+        if (order == null || !userId.equals(order.getUserId())) {
+            throw new IllegalArgumentException("关联的摄影订单不存在");
+        }
+        return orderId;
     }
 
     private AccountEntity requireTransferAccounts(TransactionRequest request) {
@@ -739,6 +762,7 @@ public class TransactionService {
         response.setReimbursementAmount(row.getReimbursementAmount());
         response.setCurrencyCode(row.getCurrencyCode());
         response.setPhotographyExpense(Boolean.TRUE.equals(row.getPhotographyExpense()));
+        response.setPhotographyOrderId(SOURCE_TRANSACTION.equals(row.getSourceType()) ? row.getPhotographyOrderId() : null);
         response.setOccurredAt(row.getOccurredAt());
         response.setStatus(row.getStatus());
         response.setCreatedAt(row.getCreatedAt());
@@ -940,6 +964,7 @@ public class TransactionService {
         response.setCategoryIcon(category == null ? null : category.getIcon());
         response.setCategoryColor(category == null ? null : category.getColor());
         response.setPhotographyExpense(Boolean.TRUE.equals(entity.getPhotographyExpense()));
+        response.setPhotographyOrderId(entity.getPhotographyOrderId());
         response.setFromAccountId(entity.getFromAccountId());
         response.setFromAccountName(fromAccount == null ? null : fromAccount.getName());
         response.setToAccountId(entity.getToAccountId());

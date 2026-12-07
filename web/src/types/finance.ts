@@ -26,6 +26,8 @@ export type Transaction = {
   accountId?: number | null
   /** 摄影支出标记。 */
   photographyExpense?: boolean
+  /** 摄影支出关联的摄影订单ID。 */
+  photographyOrderId?: number | null
   /** 原始备注。 */
   remark?: string | null
   /** 交易方向，用于决定金额颜色和符号含义。 */

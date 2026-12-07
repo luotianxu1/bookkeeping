@@ -75,7 +75,8 @@ final class AccountingDatabase implements AutoCloseable {
     TransactionService transactions() {
         return new TransactionService(mapper(TransactionMapper.class), mapper(AccountMapper.class),
             mapper(AccountTypeMapper.class), mapper(CategoryMapper.class), mapper(DebtRecordMapper.class),
-            mapper(HumanRelationRecordMapper.class), idempotency(), savingsAllocations());
+            mapper(HumanRelationRecordMapper.class), idempotency(), savingsAllocations(),
+            org.mockito.Mockito.mock(com.example.tool.mapper.PhotographyOrderMapper.class));
     }
     SavingsAllocationService savingsAllocations() {
         return new SavingsAllocationService(mapper(SavingsGoalMapper.class), mapper(SavingsGoalEntryMapper.class));

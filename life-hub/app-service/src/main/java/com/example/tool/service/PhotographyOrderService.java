@@ -6,6 +6,7 @@ import com.example.common.security.FamilyScopeChecker;
 import com.example.common.security.SecurityUtils;
 import com.example.tool.client.FinanceClient;
 import com.example.tool.dto.PhotographyOrderCollectFinalRequest;
+import com.example.tool.dto.PhotographyOrderCostItemResponse;
 import com.example.tool.dto.PhotographyOrderOverviewBucketResponse;
 import com.example.tool.dto.PhotographyOrderOverviewResponse;
 import com.example.tool.dto.PhotographyOrderOverviewSummaryResponse;
@@ -132,11 +133,17 @@ public class PhotographyOrderService {
             .filter(amount -> amount != null)
             .reduce(BigDecimal.ZERO, BigDecimal::add)
             .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal unlinkedCost = costs.stream()
+            .filter(cost -> cost.orderId() == null)
+            .map(com.example.app.service.PhotographyAccountingService.PhotographyCostView::amount)
+            .filter(amount -> amount != null)
+            .reduce(BigDecimal.ZERO, BigDecimal::add)
+            .setScale(2, RoundingMode.HALF_UP);
 
         return switch (normalizedView) {
-            case OVERVIEW_VIEW_YEAR -> buildYearOverview(entities, anchor, costByKey, totalCost);
-            case OVERVIEW_VIEW_MONTH -> buildMonthOverview(entities, anchor, costByKey, totalCost);
-            default -> buildCalendarOverview(entities, anchor, selectedDate, costByKey, totalCost);
+            case OVERVIEW_VIEW_YEAR -> buildYearOverview(entities, anchor, costByKey, totalCost, unlinkedCost);
+            case OVERVIEW_VIEW_MONTH -> buildMonthOverview(entities, anchor, costByKey, totalCost, unlinkedCost);
+            default -> buildCalendarOverview(entities, anchor, selectedDate, costByKey, totalCost, unlinkedCost);
         };
     }
 
@@ -320,6 +327,8 @@ public class PhotographyOrderService {
 
         rollbackLinkedTransaction(entity.getFinalTransactionId(), userId);
         rollbackLinkedTransaction(entity.getDepositTransactionId(), userId);
+        // 成本流水不回滚（用户自记支出），仅解除与该订单的关联，保留为未关联摄影支出
+        financeClient.clearOrderLinks(userId, entity.getId());
         photographyOrderMapper.deleteById(id);
         return true;
     }
@@ -514,7 +523,8 @@ public class PhotographyOrderService {
         String anchor,
         String selectedDate,
         Map<String, BigDecimal> costByKey,
-        BigDecimal totalCost
+        BigDecimal totalCost,
+        BigDecimal unlinkedCost
     ) {
         YearMonth month = parseYearMonth(anchor, YearMonth.now());
         LocalDate targetDate = parseLocalDate(selectedDate, null);
@@ -538,7 +548,7 @@ public class PhotographyOrderService {
         response.setSelectedValue(selectedTargetDate == null ? null : selectedTargetDate.toString());
         response.setTitle(month.getMonthValue() + "月订单总览");
         response.setSubtitle("点击有订单的日期查看当天订单");
-        response.setSummary(buildSummary(monthOrders, totalCost));
+        response.setSummary(buildSummary(monthOrders, totalCost, unlinkedCost));
         response.setTrendPoints(buildDailyTrendPoints(monthOrders, month, costByKey));
         response.setTypeStats(buildTypeStats(monthOrders));
         response.setBuckets(buildCalendarBuckets(monthOrders, month, selectedTargetDate, calendarService.officialDayMarks(month.getYear()), costByKey));
@@ -550,7 +560,8 @@ public class PhotographyOrderService {
         List<PhotographyOrderEntity> entities,
         String anchor,
         Map<String, BigDecimal> costByKey,
-        BigDecimal totalCost
+        BigDecimal totalCost,
+        BigDecimal unlinkedCost
     ) {
         int year = parseYear(anchor, LocalDate.now().getYear());
         List<PhotographyOrderEntity> periodOrders = entities.stream()
@@ -563,7 +574,7 @@ public class PhotographyOrderService {
         response.setSelectedValue(String.valueOf(year));
         response.setTitle(year + "年月度总览");
         response.setSubtitle("查看全年 12 个月的档期分布与收入变化");
-        response.setSummary(buildSummary(periodOrders, totalCost));
+        response.setSummary(buildSummary(periodOrders, totalCost, unlinkedCost));
         response.setTrendPoints(buildYearTrendPoints(periodOrders, year, costByKey));
         response.setTypeStats(buildTypeStats(periodOrders));
         response.setBuckets(buildYearBuckets(periodOrders, year, costByKey));
@@ -575,7 +586,8 @@ public class PhotographyOrderService {
         List<PhotographyOrderEntity> entities,
         String anchor,
         Map<String, BigDecimal> costByKey,
-        BigDecimal totalCost
+        BigDecimal totalCost,
+        BigDecimal unlinkedCost
     ) {
         int endYear = parseYear(anchor, LocalDate.now().getYear());
         int startYear = endYear - 4;
@@ -591,7 +603,7 @@ public class PhotographyOrderService {
         response.setSelectedValue(startYear + "-" + endYear);
         response.setTitle("近5年订单总览");
         response.setSubtitle(startYear + " - " + endYear + " 的收入趋势与类型分布");
-        response.setSummary(buildSummary(periodOrders, totalCost));
+        response.setSummary(buildSummary(periodOrders, totalCost, unlinkedCost));
         response.setTrendPoints(buildFiveYearTrendPoints(periodOrders, startYear, endYear, costByKey));
         response.setTypeStats(buildTypeStats(periodOrders));
         response.setBuckets(buildFiveYearBuckets(periodOrders, startYear, endYear, costByKey));
@@ -599,7 +611,11 @@ public class PhotographyOrderService {
         return response;
     }
 
-    private PhotographyOrderOverviewSummaryResponse buildSummary(List<PhotographyOrderEntity> entities, BigDecimal totalCost) {
+    private PhotographyOrderOverviewSummaryResponse buildSummary(
+        List<PhotographyOrderEntity> entities,
+        BigDecimal totalCost,
+        BigDecimal unlinkedCost
+    ) {
         PhotographyOrderOverviewSummaryResponse response = new PhotographyOrderOverviewSummaryResponse();
         List<PhotographyOrderEntity> activeEntities = activeOrders(entities);
         BigDecimal totalContractAmount = sumAmount(activeEntities, PhotographyOrderEntity::getTotalAmount);
@@ -624,6 +640,9 @@ public class PhotographyOrderService {
         response.setDepositIncome(depositIncome);
         response.setFinalIncome(finalIncome);
         response.setTotalCostAmount(totalCostAmount);
+        response.setUnlinkedCostAmount(unlinkedCost == null
+            ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+            : unlinkedCost.setScale(2, RoundingMode.HALF_UP));
         response.setNetProfit(netProfit);
         response.setPendingFinalAmount(pendingFinalAmount);
         response.setAverageContractAmount(activeEntities.isEmpty()
@@ -924,13 +943,43 @@ public class PhotographyOrderService {
         }
 
         Map<Long, String> accountNames = loadAccountNames(entities);
+        Map<Long, List<PhotographyOrderCostItemResponse>> costsByOrder = loadOrderCosts(entities);
         return entities.stream()
             .sorted(Comparator
                 .comparing(PhotographyOrderEntity::getShootAt, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(PhotographyOrderEntity::getSortOrder, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(PhotographyOrderEntity::getId, Comparator.nullsLast(Comparator.reverseOrder())))
-            .map(entity -> toResponse(entity, accountNames))
+            .map(entity -> toResponse(entity, accountNames, costsByOrder.getOrDefault(entity.getId(), List.of())))
             .toList();
+    }
+
+    /** 批量加载订单关联的摄影成本明细；查询失败返回空 map（不影响订单列表展示） */
+    private Map<Long, List<PhotographyOrderCostItemResponse>> loadOrderCosts(List<PhotographyOrderEntity> entities) {
+        Set<Long> orderIds = entities.stream()
+            .map(PhotographyOrderEntity::getId)
+            .filter(id -> id != null)
+            .collect(Collectors.toSet());
+        if (orderIds.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            Long userId = entities.get(0).getUserId();
+            return financeClient.listPhotographyCostsByOrders(userId, orderIds).stream()
+                .filter(cost -> cost.orderId() != null)
+                .collect(Collectors.groupingBy(
+                    com.example.app.service.PhotographyAccountingService.PhotographyCostView::orderId,
+                    Collectors.mapping(cost -> {
+                        PhotographyOrderCostItemResponse item = new PhotographyOrderCostItemResponse();
+                        item.setId(cost.id());
+                        item.setAmount(cost.amount());
+                        item.setOccurredAt(cost.occurredAt());
+                        item.setRemark(cost.remark());
+                        return item;
+                    },
+                    Collectors.toList())));
+        } catch (Exception ex) {
+            return Map.of();
+        }
     }
 
     private Map<Long, String> loadAccountNames(List<PhotographyOrderEntity> entities) {
@@ -947,7 +996,11 @@ public class PhotographyOrderService {
         return financeClient.loadAccountNames(userId, accountIds);
     }
 
-    private PhotographyOrderResponse toResponse(PhotographyOrderEntity entity, Map<Long, String> accountNames) {
+    private PhotographyOrderResponse toResponse(
+        PhotographyOrderEntity entity,
+        Map<Long, String> accountNames,
+        List<PhotographyOrderCostItemResponse> costs
+    ) {
         PhotographyOrderResponse response = new PhotographyOrderResponse();
         response.setId(entity.getId());
         response.setOrderNo(entity.getOrderNo());
@@ -970,6 +1023,17 @@ public class PhotographyOrderService {
         response.setAddress(entity.getAddress());
         response.setRemark(entity.getRemark());
         response.setSortOrder(entity.getSortOrder());
+        response.setCosts(costs == null ? List.of() : costs);
+        BigDecimal totalCost = (costs == null ? List.<PhotographyOrderCostItemResponse>of() : costs).stream()
+            .map(PhotographyOrderCostItemResponse::getAmount)
+            .filter(amount -> amount != null)
+            .reduce(BigDecimal.ZERO, BigDecimal::add)
+            .setScale(2, RoundingMode.HALF_UP);
+        response.setTotalCost(totalCost);
+        // 净利润 = 订金 + 尾款 - 关联成本；按订单金额计算，与尾款是否到账无关
+        BigDecimal receivedIncome = (entity.getDepositAmount() == null ? BigDecimal.ZERO : entity.getDepositAmount())
+            .add(entity.getFinalAmount() == null ? BigDecimal.ZERO : entity.getFinalAmount());
+        response.setNetProfit(receivedIncome.subtract(totalCost).setScale(2, RoundingMode.HALF_UP));
         response.setCreatedAt(entity.getCreatedAt());
         response.setUpdatedAt(entity.getUpdatedAt());
         return response;

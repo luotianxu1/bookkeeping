@@ -85,4 +85,17 @@ public class FinanceClient {
     ) {
         return photographyAccountingService.listPhotographyCosts(userId, start, end);
     }
+
+    /** 按摄影订单查询关联的成本流水 */
+    public List<PhotographyAccountingService.PhotographyCostView> listPhotographyCostsByOrders(
+        Long userId,
+        java.util.Collection<Long> orderIds
+    ) {
+        return photographyAccountingService.listPhotographyCostsByOrders(userId, orderIds);
+    }
+
+    /** 删除摄影订单前解除成本流水的关联（流水保留为未关联摄影支出） */
+    public void clearOrderLinks(Long userId, Long orderId) {
+        photographyAccountingService.clearOrderLinks(userId, orderId);
+    }
 }

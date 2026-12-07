@@ -6,6 +6,8 @@ import { useRoute, useRouter } from 'vue-router'
 import CommonFeedback from '@/components/common/CommonFeedback/index.vue'
 import CommonDateTimePicker from '@/components/common/CommonDateTimePicker/index.vue'
 import CommonLoading from '@/components/common/CommonLoading/index.vue'
+import CommonBottomSheet from '@/components/common/CommonBottomSheet/index.vue'
+import MonthPicker from '@/components/common/MonthPicker/index.vue'
 import PageHeader from '@/components/common/PageHeader/index.vue'
 import CategoryIcon from '@/components/common/CategoryIcon/index.vue'
 import SegmentedControl from '@/components/common/SegmentedControl/index.vue'
@@ -29,6 +31,8 @@ import {
 } from '@/api/modules/finance'
 import { ApiError } from '@/api/request'
 import { getStoredCurrentUser } from '@/utils/current-user'
+import { getPhotographyOrders, type PhotographyOrder } from '@/api/modules/tool'
+import { formatCurrency, orderTypeLabel } from '@/pages/tools/PhotographyOrdersPage/photographyOrderFormat'
 
 type PrimaryCategoryOption = {
   id: number
@@ -88,6 +92,21 @@ const accountSelectOptions = computed<ExpenseInlineSelectOption[]>(() => (
 const entryTime = ref(formatDateTimeLocal(new Date()))
 const note = ref('')
 const photographyExpense = ref(false)
+// 摄影支出的可选关联订单：null 表示不关联具体订单
+const photographyOrderId = ref<number | null>(null)
+const photographyOrders = ref<PhotographyOrder[]>([])
+// 关联订单选择弹窗：支持按月份筛选订单，默认当前月份
+const showOrderModal = ref(false)
+const orderFilterMonth = ref(formatCurrentMonth())
+const filteredMonthOrders = computed(() =>
+  photographyOrders.value.filter((order) => formatOrderOptionDate(order.shootAt).slice(0, 7) === orderFilterMonth.value),
+)
+const selectedOrderLabel = computed(() => {
+  if (!photographyOrderId.value) return '不关联订单'
+  const order = photographyOrders.value.find((item) => item.id === photographyOrderId.value)
+  if (!order) return '已选订单'
+  return `${formatOrderOptionDate(order.shootAt)} ${orderTypeLabel(order.orderType)}`
+})
 const showMore = ref(false)
 const amountInput = ref('0.00')
 const loading = ref(true)
@@ -183,6 +202,57 @@ watch(entryType, () => {
 watch(accountId, () => { outgoingAllocations.value = []; incomingAllocations.value = [] })
 watch(transferOutAccount, () => { outgoingAllocations.value = [] })
 watch(transferInAccount, () => { incomingAllocations.value = [] })
+watch(photographyExpense, (checked) => {
+  if (!checked) {
+    photographyOrderId.value = null
+    return
+  }
+  if (photographyOrders.value.length === 0) {
+    void loadPhotographyOrders()
+  }
+})
+
+// 摄影订单列表懒加载：仅勾选摄影支出时拉取，失败不阻塞记账
+async function loadPhotographyOrders() {
+  try {
+    photographyOrders.value = await getPhotographyOrders({ userId: currentUserId.value, status: 'all' })
+  } catch {
+    photographyOrders.value = []
+  }
+}
+
+function formatOrderOptionDate(value: string) {
+  return (value ?? '').slice(0, 10)
+}
+
+function formatCurrentMonth() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
+function orderStatusText(status: string) {
+  return status === 'shot' ? '已拍摄' : status === 'cancelled' ? '已取消' : '未拍摄'
+}
+
+function orderWeekdayLabel(value: string) {
+  const dateText = (value ?? '').slice(0, 10)
+  const matched = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText)
+  if (!matched) return ''
+  const date = new Date(Number(matched[1]), Number(matched[2]) - 1, Number(matched[3]))
+  return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][date.getDay()] ?? ''
+}
+
+function openOrderModal() {
+  if (photographyOrders.value.length === 0) {
+    void loadPhotographyOrders()
+  }
+  showOrderModal.value = true
+}
+
+function chooseOrder(orderId: number | null) {
+  photographyOrderId.value = orderId
+  showOrderModal.value = false
+}
 
 function selectCategory(item: { id: number; manage: boolean }) {
   if (item.manage) {
@@ -340,6 +410,7 @@ async function saveTransaction() {
       accountId: accountId.value,
       categoryId: activeCategoryId.value,
       photographyExpense: transactionType.value === 'expense' ? photographyExpense.value : false,
+      photographyOrderId: transactionType.value === 'expense' && photographyExpense.value ? photographyOrderId.value : null,
       title: note.value.trim() || selectedCategory.value?.name,
       remark: note.value.trim() || null,
       occurredAt: entryTime.value,
@@ -355,6 +426,7 @@ async function saveTransaction() {
       amountInput.value = '0.00'
       note.value = ''
       photographyExpense.value = false
+      photographyOrderId.value = null
       outgoingAllocations.value = []; incomingAllocations.value = []
       showFeedback('新增成功', 'success')
       await Promise.all([loadCashAccounts(), loadSavingsGoals()])
@@ -498,6 +570,8 @@ function applyEditingFormValues() {
 
   note.value = parseRouteText(route.query.remark) ?? ''
   photographyExpense.value = parseRouteText(route.query.photographyExpense) === 'true'
+  const routePhotographyOrderId = parseRouteNumber(route.query.photographyOrderId)
+  photographyOrderId.value = routePhotographyOrderId !== null && routePhotographyOrderId > 0 ? routePhotographyOrderId : null
   showMore.value = photographyExpense.value
 }
 
@@ -648,6 +722,17 @@ function syncActiveLeafCategory(parentId: number, preferredCategoryId: number | 
             aria-label="标记为摄影支出"
           />
         </label>
+        <button
+          v-if="photographyExpense"
+          type="button"
+          class="expense-info-row expense-order-trigger"
+          :disabled="loading"
+          aria-label="选择关联摄影订单"
+          @click="openOrderModal"
+        >
+          <span>关联订单</span>
+          <strong :class="{ 'expense-order-trigger-empty': !photographyOrderId }">{{ selectedOrderLabel }}</strong>
+        </button>
         <SavingsAllocationFields v-model="outgoingAllocations" :goals="savingsGoals" label="扣减储蓄目标" :show-optional="false" :disabled="loading || saving" />
       </div>
       <button v-if="entryType === '支出'" type="button" class="expense-more-button" @click="showMore = !showMore">
@@ -723,6 +808,37 @@ function syncActiveLeafCategory(parentId: number, preferredCategoryId: number | 
       </div>
     </section>
   </section>
+
+  <CommonBottomSheet v-model="showOrderModal" title="关联摄影订单" compact>
+    <MonthPicker class="order-pick-month" v-model="orderFilterMonth" />
+    <div class="order-pick-list">
+      <button
+        type="button"
+        :class="['order-pick-item', { active: !photographyOrderId }]"
+        @click="chooseOrder(null)"
+      >
+        <span class="order-pick-copy">
+          <strong>不关联订单</strong>
+          <span>仅计入摄影支出总览成本</span>
+        </span>
+        <span class="order-pick-check" aria-hidden="true"></span>
+      </button>
+      <button
+        v-for="order in filteredMonthOrders"
+        :key="order.id"
+        type="button"
+        :class="['order-pick-item', { active: photographyOrderId === order.id }]"
+        @click="chooseOrder(order.id)"
+      >
+        <span class="order-pick-copy">
+          <strong>{{ formatOrderOptionDate(order.shootAt).slice(5) }} {{ orderTypeLabel(order.orderType) }}</strong>
+          <span>{{ orderWeekdayLabel(order.shootAt) }} · {{ orderStatusText(order.status) }} · {{ formatCurrency(order.totalAmount) }}</span>
+        </span>
+        <span class="order-pick-check" aria-hidden="true"></span>
+      </button>
+    </div>
+    <p v-if="filteredMonthOrders.length === 0" class="order-pick-empty">{{ orderFilterMonth }} 暂无摄影订单，可切换月份查看</p>
+  </CommonBottomSheet>
 </template>
 
 <style scoped lang="scss" src="./style.scss"></style>

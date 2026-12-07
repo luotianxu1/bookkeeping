@@ -43,6 +43,7 @@ export function buildTransactionDayGroups(source: ApiTransaction[], sortOrder: T
         categoryColor: transaction.categoryColor,
         accountId: transaction.accountId,
         photographyExpense: transaction.photographyExpense ?? false,
+        photographyOrderId: transaction.photographyOrderId ?? null,
         remark: transaction.remark,
         type: transaction.type,
         rawAmount: Number(transaction.amount ?? 0),

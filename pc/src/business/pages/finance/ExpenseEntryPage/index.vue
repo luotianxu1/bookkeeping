@@ -33,6 +33,11 @@ import {
 } from '@/business/api/modules/finance'
 import { ApiError } from '@/business/api/request'
 import { getStoredCurrentUser } from '@/business/utils/current-user'
+import {
+  getPhotographyOrders,
+  type PhotographyOrder,
+} from '@/business/api/modules/tool'
+import { formatCurrency, orderTypeLabel } from '@/business/pages/tools/PhotographyOrdersPage/photographyOrderFormat'
 
 // 记账类型：顶部支出/收入/转账切换。
 const submission = useIdempotentSubmit()
@@ -85,6 +90,23 @@ const accountSelectOptions = computed<ExpenseInlineSelectOption[]>(() =>
 const entryTime = ref(formatDateTimeLocal(new Date()))
 const note = ref('')
 const photographyExpense = ref(false)
+// 摄影支出的可选关联订单：null 表示不关联具体订单
+const photographyOrderId = ref<number | null>(null)
+const photographyOrders = ref<PhotographyOrder[]>([])
+// 关联订单选择弹窗：支持按月份筛选订单，默认当前月份
+const showOrderModal = ref(false)
+const orderFilterMonth = ref(formatCurrentMonth())
+const filteredMonthOrders = computed(() =>
+  photographyOrders.value.filter(
+    (order) => formatOrderOptionDate(order.shootAt).slice(0, 7) === orderFilterMonth.value,
+  ),
+)
+const selectedOrderLabel = computed(() => {
+  if (!photographyOrderId.value) return '不关联订单'
+  const order = photographyOrders.value.find((item) => item.id === photographyOrderId.value)
+  if (!order) return '已选订单'
+  return `${formatOrderOptionDate(order.shootAt)} ${orderTypeLabel(order.orderType)}`
+})
 const amountInput = ref('0.00')
 const loading = ref(true)
 const formReady = ref(false)
@@ -198,6 +220,60 @@ watch(transferOutAccount, () => {
 watch(transferInAccount, () => {
   incomingAllocations.value = []
 })
+watch(photographyExpense, (checked) => {
+  if (!checked) {
+    photographyOrderId.value = null
+    return
+  }
+  if (photographyOrders.value.length === 0) {
+    void loadPhotographyOrders()
+  }
+})
+
+// 摄影订单列表懒加载：仅勾选摄影支出时拉取，失败不阻塞记账
+async function loadPhotographyOrders() {
+  try {
+    photographyOrders.value = await getPhotographyOrders({
+      userId: currentUserId.value,
+      status: 'all',
+    })
+  } catch {
+    photographyOrders.value = []
+  }
+}
+
+function formatOrderOptionDate(value: string) {
+  return (value ?? '').slice(0, 10)
+}
+
+function formatCurrentMonth() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
+function orderStatusText(status: string) {
+  return status === 'shot' ? '已拍摄' : status === 'cancelled' ? '已取消' : '未拍摄'
+}
+
+function orderWeekdayLabel(value: string) {
+  const dateText = (value ?? '').slice(0, 10)
+  const matched = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText)
+  if (!matched) return ''
+  const date = new Date(Number(matched[1]), Number(matched[2]) - 1, Number(matched[3]))
+  return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][date.getDay()] ?? ''
+}
+
+function openOrderModal() {
+  if (photographyOrders.value.length === 0) {
+    void loadPhotographyOrders()
+  }
+  showOrderModal.value = true
+}
+
+function chooseOrder(orderId: number | null) {
+  photographyOrderId.value = orderId
+  showOrderModal.value = false
+}
 
 function selectCategory(item: { id: number; manage: boolean }) {
   if (item.manage) {
@@ -372,6 +448,10 @@ async function saveTransaction() {
       categoryId: activeCategoryId.value,
       photographyExpense:
         transactionType.value === 'expense' ? photographyExpense.value : false,
+      photographyOrderId:
+        transactionType.value === 'expense' && photographyExpense.value
+          ? photographyOrderId.value
+          : null,
       title: note.value.trim() || selectedCategory.value?.name,
       remark: note.value.trim() || null,
       occurredAt: entryTime.value,
@@ -387,6 +467,7 @@ async function saveTransaction() {
       amountInput.value = '0.00'
       note.value = ''
       photographyExpense.value = false
+      photographyOrderId.value = null
       outgoingAllocations.value = []
       incomingAllocations.value = []
       showFeedback('新增成功', 'success')
@@ -543,6 +624,11 @@ function applyEditingFormValues() {
 
   note.value = parseRouteText(route.query.remark) ?? ''
   photographyExpense.value = parseRouteText(route.query.photographyExpense) === 'true'
+  const routePhotographyOrderId = parseRouteNumber(route.query.photographyOrderId)
+  photographyOrderId.value =
+    routePhotographyOrderId !== null && routePhotographyOrderId > 0
+      ? routePhotographyOrderId
+      : null
 }
 
 function parseRouteText(value: unknown) {
@@ -663,6 +749,11 @@ function syncActiveLeafCategory(
               >
                 <el-checkbox v-model="photographyExpense" />
               </el-form-item>
+              <el-form-item v-if="entryType === '支出' && photographyExpense" label="关联订单">
+                <el-button class="order-pick-trigger" @click="openOrderModal">
+                  {{ selectedOrderLabel }}
+                </el-button>
+              </el-form-item>
             </template>
             <template v-else>
               <ExpenseInlineSelect
@@ -730,5 +821,139 @@ function syncActiveLeafCategory(
       :message="feedbackMessage"
       :type="feedbackType"
     />
+    <el-dialog v-model="showOrderModal" title="关联摄影订单" width="440px">
+      <div class="order-pick-filter">
+        <span class="order-pick-filter-label">拍摄月份</span>
+        <el-date-picker
+          v-model="orderFilterMonth"
+          type="month"
+          value-format="YYYY-MM"
+          format="YYYY年MM月"
+          :clearable="false"
+          size="small"
+          aria-label="筛选订单月份"
+        />
+      </div>
+      <div class="order-pick-list">
+        <button
+          type="button"
+          :class="['order-pick-item', { active: !photographyOrderId }]"
+          @click="chooseOrder(null)"
+        >
+          <span class="order-pick-copy">
+            <strong>不关联订单</strong>
+            <span>仅计入摄影支出总览成本</span>
+          </span>
+          <span class="order-pick-check" aria-hidden="true"></span>
+        </button>
+        <button
+          v-for="order in filteredMonthOrders"
+          :key="order.id"
+          type="button"
+          :class="['order-pick-item', { active: photographyOrderId === order.id }]"
+          @click="chooseOrder(order.id)"
+        >
+          <span class="order-pick-copy">
+            <strong>{{ formatOrderOptionDate(order.shootAt).slice(5) }} {{ orderTypeLabel(order.orderType) }}</strong>
+            <span>{{ orderWeekdayLabel(order.shootAt) }} · {{ orderStatusText(order.status) }} · {{ formatCurrency(order.totalAmount) }}</span>
+          </span>
+          <span class="order-pick-check" aria-hidden="true"></span>
+        </button>
+      </div>
+      <el-empty
+        v-if="filteredMonthOrders.length === 0"
+        :description="`${orderFilterMonth} 暂无摄影订单，可切换月份查看`"
+        :image-size="72"
+      />
+    </el-dialog>
   </section>
 </template>
+
+<style scoped>
+.order-pick-trigger {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.order-pick-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.order-pick-filter-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.order-pick-list {
+  display: grid;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.order-pick-item {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 12px;
+  background: var(--el-fill-color-blank);
+  color: var(--el-text-color-secondary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.order-pick-item:hover {
+  border-color: var(--el-color-primary-light-5);
+}
+
+.order-pick-item.active {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+}
+
+.order-pick-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.order-pick-copy strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+}
+
+.order-pick-copy span {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--el-text-color-placeholder);
+}
+
+.order-pick-item.active .order-pick-copy strong {
+  color: var(--el-color-primary);
+}
+
+.order-pick-check {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  border: 1px solid var(--el-border-color);
+  border-radius: 999px;
+  background: var(--el-fill-color-blank);
+}
+
+.order-pick-item.active .order-pick-check {
+  border: 5px solid var(--el-color-primary);
+}
+</style>

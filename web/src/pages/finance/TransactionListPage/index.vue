@@ -287,6 +287,7 @@ function openEditTransaction(transaction: DayTransaction) {
       accountId: String(transaction.accountId),
       categoryId: String(transaction.categoryId),
       photographyExpense: transaction.photographyExpense ? 'true' : 'false',
+      photographyOrderId: transaction.photographyOrderId ? String(transaction.photographyOrderId) : '',
       occurredAt: transaction.occurredAt,
       remark: transaction.remark ?? '',
       redirect: '/finance/transactions',

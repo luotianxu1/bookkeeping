@@ -42,6 +42,10 @@ public class TransactionEntity {
     @TableField("is_photography_expense")
     private Boolean photographyExpense;
 
+    // 允许清空关联订单：默认 NOT_NULL 策略会把 null 字段从 UPDATE 的 SET 中剔除
+    @TableField(value = "photography_order_id", updateStrategy = FieldStrategy.ALWAYS)
+    private Long photographyOrderId;
+
     @TableField(value = "from_account_id", updateStrategy = FieldStrategy.ALWAYS)
     private Long fromAccountId;
 

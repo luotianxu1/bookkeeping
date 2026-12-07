@@ -160,6 +160,13 @@ export type PhotographyOrderType =
   | 'graduation'
   | 'interactive_camera'
 
+export interface PhotographyOrderCostItem {
+  id: number
+  amount: number
+  occurredAt: string
+  remark?: string | null
+}
+
 export interface PhotographyOrder {
   id: number
   orderNo: string
@@ -182,6 +189,12 @@ export interface PhotographyOrder {
   address?: string | null
   remark?: string | null
   sortOrder: number
+  /** 关联到本订单的摄影支出明细 */
+  costs?: PhotographyOrderCostItem[]
+  /** 关联到本订单的摄影支出合计 */
+  totalCost?: number
+  /** 本单净利润：订金 + 尾款 - 关联成本（按订单金额计算，与收款到账状态无关） */
+  netProfit?: number
   createdAt: string
   updatedAt: string
 }
@@ -226,6 +239,8 @@ export interface PhotographyOrderOverviewSummary {
   depositIncome: number
   finalIncome: number
   totalCostAmount: number
+  /** 未关联具体订单的摄影支出 */
+  unlinkedCostAmount?: number
   netProfit: number
   pendingFinalAmount: number
   averageContractAmount: number

@@ -17,6 +17,8 @@ public class PhotographyOrderOverviewSummaryResponse {
     private BigDecimal depositIncome;
     private BigDecimal finalIncome;
     private BigDecimal totalCostAmount;
+    /** 未关联具体订单的摄影支出（无法归属到单一订单的成本） */
+    private BigDecimal unlinkedCostAmount;
     private BigDecimal netProfit;
     private BigDecimal pendingFinalAmount;
     private BigDecimal averageContractAmount;

@@ -28,6 +28,7 @@ import { getErrorMessage } from '@/api/request'
 import { useFeedback } from '@/composables/useFeedback'
 import {
   amountTextClass,
+  netProfitClass,
   buildCurrentMonth,
   buildDefaultDateTimeLocal,
   depositStatusClass,
@@ -603,12 +604,30 @@ function openOverview() {
             <span>尾款</span>
             <strong :class="amountTextClass(order.finalAmount)">{{ formatCurrency(order.finalAmount) }}</strong>
           </div>
+          <div v-if="(order.totalCost ?? 0) > 0" class="order-card-amount">
+            <span>成本</span>
+            <strong>{{ formatCurrency(order.totalCost) }}</strong>
+          </div>
+          <div class="order-card-amount">
+            <span>净利润</span>
+            <strong :class="netProfitClass(order.netProfit)">{{ formatCurrency(order.netProfit ?? 0) }}</strong>
+          </div>
         </div>
 
         <div class="order-card-bottom">
           <p v-if="order.address">地址：{{ order.address }}</p>
           <p v-if="order.contactInfo">联系方式：{{ order.contactInfo }}</p>
           <p v-if="order.remark">{{ order.remark }}</p>
+        </div>
+
+        <div v-if="expandedOrderId === order.id && (order.costs?.length ?? 0) > 0" class="order-card-costs" @click.stop>
+          <div class="order-card-costs-head">
+            <span>本单成本</span>
+            <strong>{{ formatCurrency(order.totalCost) }}</strong>
+          </div>
+          <p v-for="cost in order.costs" :key="cost.id">
+            {{ formatDateTime(cost.occurredAt) }} · {{ formatCurrency(cost.amount) }}<template v-if="cost.remark"> · {{ cost.remark }}</template>
+          </p>
         </div>
 
         <div v-if="expandedOrderId === order.id" class="order-card-actions" @click.stop>

@@ -68,7 +68,8 @@ class MySqlAccountingTest {
             factory.setMapperLocations(new org.springframework.core.io.ClassPathResource("mapper/TransactionMapper.xml"));
             var session = new SqlSessionTemplate(factory.getObject());
             var service = new TransactionService(session.getMapper(TransactionMapper.class), session.getMapper(AccountMapper.class),
-                session.getMapper(AccountTypeMapper.class), session.getMapper(CategoryMapper.class), null, null, null, null);
+                session.getMapper(AccountTypeMapper.class), session.getMapper(CategoryMapper.class), null, null, null, null,
+                org.mockito.Mockito.mock(com.example.tool.mapper.PhotographyOrderMapper.class));
             var start = java.time.LocalDate.of(2026, 11, 1);
             var end = start.withDayOfMonth(30);
             var unfiltered = service.page(List.of(1L), null, null, start, end, "desc", true, 1, 50);
@@ -269,7 +270,8 @@ class MySqlAccountingTest {
             var service = new TransactionService(session.getMapper(TransactionMapper.class), accounts,
                 session.getMapper(AccountTypeMapper.class),session.getMapper(CategoryMapper.class),null,null,
                 new AccountingIdempotencyService(session.getMapper(AccountingRequestMapper.class),new ObjectMapper()),
-                new SavingsAllocationService(session.getMapper(SavingsGoalMapper.class),session.getMapper(SavingsGoalEntryMapper.class)));
+                new SavingsAllocationService(session.getMapper(SavingsGoalMapper.class),session.getMapper(SavingsGoalEntryMapper.class)),
+                org.mockito.Mockito.mock(com.example.tool.mapper.PhotographyOrderMapper.class));
             var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
             var request = new TransactionRequest(); request.setUserId(1L); request.setType("income"); request.setAccountId(1L);
             request.setCategoryId(1L); request.setAmount(new BigDecimal("100")); request.setOccurredAt(LocalDateTime.of(2026,11,7,12,0));
@@ -319,7 +321,8 @@ class MySqlAccountingTest {
             var service = new TransactionService(session.getMapper(TransactionMapper.class), session.getMapper(AccountMapper.class),
                 session.getMapper(AccountTypeMapper.class), session.getMapper(CategoryMapper.class), null, null,
                 new AccountingIdempotencyService(session.getMapper(AccountingRequestMapper.class), new ObjectMapper()),
-                new SavingsAllocationService(session.getMapper(SavingsGoalMapper.class), session.getMapper(SavingsGoalEntryMapper.class)));
+                new SavingsAllocationService(session.getMapper(SavingsGoalMapper.class), session.getMapper(SavingsGoalEntryMapper.class)),
+                org.mockito.Mockito.mock(com.example.tool.mapper.PhotographyOrderMapper.class));
             var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
             tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
             var request = new TransactionRequest();

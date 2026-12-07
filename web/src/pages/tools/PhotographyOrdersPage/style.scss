@@ -247,9 +247,47 @@
   font-size: var(--font-size-13);
 }
 
+.order-card-amount strong.is-loss {
+  color: var(--color-success);
+}
+
+.order-card-amount strong.is-zero {
+  color: var(--color-text-muted);
+}
+
 .order-card-bottom {
   display: grid;
   gap: 2px;
+}
+
+.order-card-costs {
+  display: grid;
+  gap: 4px;
+  padding: var(--space-8) var(--space-10);
+  border-radius: var(--radius-12);
+  background: var(--color-surface-muted, rgba(0, 0, 0, 0.04));
+}
+
+.order-card-costs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--font-size-12);
+
+  span {
+    color: var(--color-text-secondary);
+  }
+
+  strong {
+    color: var(--color-danger);
+  }
+}
+
+.order-card-costs p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-12);
+  line-height: 1.35;
 }
 
 .order-card-actions {
