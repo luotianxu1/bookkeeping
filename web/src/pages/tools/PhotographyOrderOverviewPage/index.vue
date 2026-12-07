@@ -61,7 +61,6 @@ let requestSerial = 0
 const summary = computed(() => overview.value?.summary ?? null)
 const netProfitValue = computed(() => Number(summary.value?.netProfit ?? 0))
 const totalCostValue = computed(() => Number(summary.value?.totalCostAmount ?? 0))
-const unlinkedCostValue = computed(() => Number(summary.value?.unlinkedCostAmount ?? 0))
 const orders = computed(() => (viewMode.value === 'calendar' ? calendarOrders.value : overview.value?.orders ?? []))
 const trendPoints = computed(() => overview.value?.trendPoints ?? [])
 const typeStats = computed(() => overview.value?.typeStats ?? [])
@@ -381,7 +380,6 @@ function formatDateTime(value: string) {
         <article class="overview-stat-card">
           <span>摄影成本</span>
           <strong :class="amountTextClass(totalCostValue)">{{ formatCurrency(totalCostValue) }}</strong>
-          <em v-if="unlinkedCostValue > 0" class="overview-stat-sub">未关联 {{ formatCurrency(unlinkedCostValue) }}</em>
         </article>
         <article class="overview-stat-card">
           <span>净利润</span>

@@ -150,26 +150,13 @@ const filteredOrders = computed(() => {
 
 const summary = computed(() => {
   const totalOrders = selectedMonthOrders.value.length
-  const receivedAmount = selectedMonthOrders.value.reduce((sum, order) => {
-    let total = sum
-    if (order.depositReceivedAt) {
-      total += Number(order.depositAmount ?? 0)
-    }
-    if (order.finalReceivedAt) {
-      total += Number(order.finalAmount ?? 0)
-    }
-    return total
-  }, 0)
-  const finalPending = activeMonthOrders.value.reduce((sum, order) => {
-    if (order.finalReceivedAt) {
-      return sum
-    }
-    return sum + Number(order.finalAmount ?? 0)
-  }, 0)
   const totalAmount = activeMonthOrders.value.reduce((sum, order) => {
     return (
       sum + Number(order.depositAmount ?? 0) + Number(order.finalAmount ?? 0)
     )
+  }, 0)
+  const netProfit = activeMonthOrders.value.reduce((sum, order) => {
+    return sum + Number(order.netProfit ?? 0)
   }, 0)
   const typeCounts = typeOptions
     .map((item) => {
@@ -187,18 +174,16 @@ const summary = computed(() => {
     })
     .filter((item): item is Omit<TypeSummaryCard, 'accent'> => item !== null)
     .sort((left, right) => right.count - left.count)
-    .slice(0, 3)
     .map((item, index) => ({
       ...item,
       accent:
-        summaryAccents[index] ?? summaryAccents[summaryAccents.length - 1],
+        summaryAccents[index % summaryAccents.length],
     }))
 
   return {
     totalOrders,
-    receivedAmount,
-    finalPending,
     totalAmount,
+    netProfit,
     typeCounts,
   }
 })
@@ -590,12 +575,12 @@ type DesktopRow = (typeof filteredOrders.value)[number]
         <strong>{{ summary.totalOrders }}</strong>
       </el-card>
       <el-card shadow="never">
-        <small>已收款</small>
-        <strong>{{ formatCurrency(summary.receivedAmount) }}</strong>
+        <small>总金额</small>
+        <strong>{{ formatCurrency(summary.totalAmount) }}</strong>
       </el-card>
       <el-card shadow="never">
-        <small>待收尾款</small>
-        <strong>{{ formatCurrency(summary.finalPending) }}</strong>
+        <small>净利润</small>
+        <strong :class="netProfitClass(summary.netProfit)">{{ formatCurrency(summary.netProfit) }}</strong>
       </el-card>
     </div>
     <DesktopTable

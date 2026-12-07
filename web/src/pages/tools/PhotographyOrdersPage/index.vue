@@ -144,24 +144,11 @@ const filteredOrders = computed(() => {
 
 const summary = computed(() => {
   const totalOrders = selectedMonthOrders.value.length
-  const receivedAmount = selectedMonthOrders.value.reduce((sum, order) => {
-    let total = sum
-    if (order.depositReceivedAt) {
-      total += Number(order.depositAmount ?? 0)
-    }
-    if (order.finalReceivedAt) {
-      total += Number(order.finalAmount ?? 0)
-    }
-    return total
-  }, 0)
-  const finalPending = activeMonthOrders.value.reduce((sum, order) => {
-    if (order.finalReceivedAt) {
-      return sum
-    }
-    return sum + Number(order.finalAmount ?? 0)
-  }, 0)
   const totalAmount = activeMonthOrders.value.reduce((sum, order) => {
     return sum + Number(order.depositAmount ?? 0) + Number(order.finalAmount ?? 0)
+  }, 0)
+  const netProfit = activeMonthOrders.value.reduce((sum, order) => {
+    return sum + Number(order.netProfit ?? 0)
   }, 0)
   const typeCounts = typeOptions
     .map((item) => {
@@ -177,17 +164,15 @@ const summary = computed(() => {
     })
     .filter((item): item is Omit<TypeSummaryCard, 'accent'> => item !== null)
     .sort((left, right) => right.count - left.count)
-    .slice(0, 3)
     .map((item, index) => ({
       ...item,
-      accent: summaryAccents[index] ?? summaryAccents[summaryAccents.length - 1],
+      accent: summaryAccents[index % summaryAccents.length],
     }))
 
   return {
     totalOrders,
-    receivedAmount,
-    finalPending,
     totalAmount,
+    netProfit,
     typeCounts,
   }
 })
@@ -545,7 +530,7 @@ function openOverview() {
           {{ Number(selectedMonth.split('-')[1] || '0') }}月订单
         </button>
       </div>
-      <p>已收款 {{ formatCurrency(summary.receivedAmount) }} · 待收尾款 {{ formatCurrency(summary.finalPending) }} · 总金额 {{ formatCurrency(summary.totalAmount) }}</p>
+      <p>总金额 <span class="orders-summary-total">{{ formatCurrency(summary.totalAmount) }}</span> · 净利润 <span :class="['orders-summary-profit', netProfitClass(summary.netProfit)]">{{ formatCurrency(summary.netProfit) }}</span></p>
       <div class="orders-summary-types">
         <article
           v-for="item in summary.typeCounts"
@@ -604,9 +589,9 @@ function openOverview() {
             <span>尾款</span>
             <strong :class="amountTextClass(order.finalAmount)">{{ formatCurrency(order.finalAmount) }}</strong>
           </div>
-          <div v-if="(order.totalCost ?? 0) > 0" class="order-card-amount">
+          <div class="order-card-amount">
             <span>成本</span>
-            <strong>{{ formatCurrency(order.totalCost) }}</strong>
+            <strong :class="amountTextClass(order.totalCost)">{{ formatCurrency(order.totalCost ?? 0) }}</strong>
           </div>
           <div class="order-card-amount">
             <span>净利润</span>

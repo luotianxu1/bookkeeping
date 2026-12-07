@@ -447,3 +447,24 @@
 .orders-modal-actions :deep(.orders-modal-danger.common-button-primary) {
   background: var(--color-danger);
 }
+
+.orders-summary-profit {
+  font-weight: 700;
+
+  &.is-profit {
+    color: var(--color-danger);
+  }
+
+  &.is-loss {
+    color: var(--color-success);
+  }
+
+  &.is-zero {
+    color: var(--color-text-muted);
+  }
+}
+
+.orders-summary-total {
+  color: var(--color-danger);
+  font-weight: 700;
+}
