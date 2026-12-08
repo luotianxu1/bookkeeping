@@ -235,7 +235,11 @@ export interface PhotographyOrderOverviewSummary {
   totalCostAmount: number
   /** 未关联具体订单的摄影支出 */
   unlinkedCostAmount?: number
+  /** 关联到具体订单的摄影成本合计 */
+  linkedCostAmount?: number
   netProfit: number
+  /** 订单口径净利润：订金+尾款-关联成本（与到账状态无关） */
+  orderNetProfit?: number
   pendingFinalAmount: number
   averageContractAmount: number
 }

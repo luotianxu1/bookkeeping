@@ -376,8 +376,22 @@ public class PhotographyOrderService {
         List<com.example.app.service.PhotographyAccountingService.PhotographyCostView> costs,
         String view
     ) {
+        // 聚合全部摄影成本（含未关联订单的支出），参与净利润计算
+        return costsByView(costs.stream(), view);
+    }
+
+    private static BigDecimal costAmount(
+        com.example.app.service.PhotographyAccountingService.PhotographyCostView cost
+    ) {
+        return cost.amount() == null ? BigDecimal.ZERO : cost.amount();
+    }
+
+    private Map<String, BigDecimal> costsByView(
+        java.util.stream.Stream<com.example.app.service.PhotographyAccountingService.PhotographyCostView> costs,
+        String view
+    ) {
         if (OVERVIEW_VIEW_MONTH.equals(view)) {
-            return costs.stream()
+            return costs
                 .filter(cost -> cost.occurredAt() != null)
                 .collect(Collectors.toMap(
                     cost -> YearMonth.from(cost.occurredAt()).toString(),
@@ -385,14 +399,14 @@ public class PhotographyOrderService {
                     BigDecimal::add));
         }
         if (OVERVIEW_VIEW_YEAR.equals(view)) {
-            return costs.stream()
+            return costs
                 .filter(cost -> cost.occurredAt() != null)
                 .collect(Collectors.toMap(
                     cost -> String.valueOf(cost.occurredAt().getYear()),
                     PhotographyOrderService::costAmount,
                     BigDecimal::add));
         }
-        return costs.stream()
+        return costs
             .filter(cost -> cost.occurredAt() != null)
             .collect(Collectors.toMap(
                 cost -> cost.occurredAt().toLocalDate().toString(),
@@ -400,10 +414,16 @@ public class PhotographyOrderService {
                 BigDecimal::add));
     }
 
-    private static BigDecimal costAmount(
-        com.example.app.service.PhotographyAccountingService.PhotographyCostView cost
-    ) {
-        return cost.amount() == null ? BigDecimal.ZERO : cost.amount();
+    /** 订单口径收入：非取消订单订金+尾款全额 + 已取消订单已收订金（与到账状态无关） */
+    private BigDecimal orderBasisIncome(List<PhotographyOrderEntity> entities) {
+        List<PhotographyOrderEntity> activeEntities = activeOrders(entities);
+        List<PhotographyOrderEntity> cancelledEntities = entities.stream()
+            .filter(entity -> STATUS_CANCELLED.equals(entity.getStatus()))
+            .toList();
+        return sumAmount(activeEntities, PhotographyOrderEntity::getDepositAmount)
+            .add(sumAmount(activeEntities, PhotographyOrderEntity::getFinalAmount))
+            .add(sumReceivedDeposit(cancelledEntities))
+            .setScale(2, RoundingMode.HALF_UP);
     }
 
     private String normalizeStatus(String status) {
@@ -644,6 +664,11 @@ public class PhotographyOrderService {
             ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
             : unlinkedCost.setScale(2, RoundingMode.HALF_UP));
         response.setNetProfit(netProfit);
+        // 订单口径：净利润 = 非取消订单订金+尾款 + 已取消订单已收订金 - 全部摄影成本（含未关联支出），与订单页顶部卡保持一致
+        BigDecimal orderNetProfit = orderBasisIncome(entities).subtract(totalCostAmount).setScale(2, RoundingMode.HALF_UP);
+        response.setLinkedCostAmount(totalCostAmount.subtract(
+            unlinkedCost == null ? BigDecimal.ZERO : unlinkedCost).setScale(2, RoundingMode.HALF_UP));
+        response.setOrderNetProfit(orderNetProfit);
         response.setPendingFinalAmount(pendingFinalAmount);
         response.setAverageContractAmount(activeEntities.isEmpty()
             ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
@@ -719,7 +744,8 @@ public class PhotographyOrderService {
         response.setTotalIncome(totalIncome);
         response.setContractAmount(sumAmount(activeEntities, PhotographyOrderEntity::getTotalAmount));
         response.setCostAmount(costAmount);
-        response.setNetProfit(totalIncome.subtract(costAmount).setScale(2, RoundingMode.HALF_UP));
+        // 订单口径净利润：非取消订单订金+尾款 + 已取消订单已收订金 - 全部摄影成本（含未关联），与顶部卡一致
+        response.setNetProfit(orderBasisIncome(entities).subtract(costAmount).setScale(2, RoundingMode.HALF_UP));
         return response;
     }
 
@@ -853,7 +879,8 @@ public class PhotographyOrderService {
         response.setTotalIncome(totalIncome);
         response.setContractAmount(sumAmount(activeEntities, PhotographyOrderEntity::getTotalAmount));
         response.setCostAmount(costAmount);
-        response.setNetProfit(totalIncome.subtract(costAmount).setScale(2, RoundingMode.HALF_UP));
+        // 订单口径净利润：非取消订单订金+尾款 + 已取消订单已收订金 - 全部摄影成本（含未关联），与顶部卡一致
+        response.setNetProfit(orderBasisIncome(entities).subtract(costAmount).setScale(2, RoundingMode.HALF_UP));
         response.setSelected(selected);
         response.setCurrentScope(currentScope);
         return response;

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import CommonButton from '@/components/common/CommonButton/index.vue'
 import CommonEmpty from '@/components/common/CommonEmpty/index.vue'
 import CommonFeedback from '@/components/common/CommonFeedback/index.vue'
+import CommonHeaderActionButton from '@/components/common/CommonHeaderActionButton/index.vue'
 import CommonInput from '@/components/common/CommonInput/index.vue'
 import CommonLoading from '@/components/common/CommonLoading/index.vue'
 import CommonModal from '@/components/common/CommonModal/index.vue'
@@ -12,6 +13,7 @@ import FloatingAddButton from '@/components/common/FloatingAddButton/index.vue'
 import MonthPicker from '@/components/common/MonthPicker/index.vue'
 import PageHeader from '@/components/common/PageHeader/index.vue'
 import SegmentedControl from '@/components/common/SegmentedControl/index.vue'
+import PhotographyOrderCard from './PhotographyOrderCard.vue'
 import { getAccounts, type Account } from '@/api/modules/finance'
 import {
   cancelPhotographyOrder,
@@ -27,19 +29,13 @@ import { getStoredCurrentUser } from '@/utils/current-user'
 import { getErrorMessage } from '@/api/request'
 import { useFeedback } from '@/composables/useFeedback'
 import {
-  amountTextClass,
   netProfitClass,
   buildCurrentMonth,
   buildDefaultDateTimeLocal,
-  depositStatusClass,
-  depositStatusLabel,
-  finalStatusClass,
-  finalStatusLabel,
   formatCurrency,
   formatDateTime,
   isCancelled,
   isCashAccount,
-  isFinalPaid,
   isShotByTime,
   normalizeDateTimeInput,
   normalizeDateTimeLocal,
@@ -144,12 +140,17 @@ const filteredOrders = computed(() => {
 
 const summary = computed(() => {
   const totalOrders = selectedMonthOrders.value.length
-  const totalAmount = activeMonthOrders.value.reduce((sum, order) => {
-    return sum + Number(order.depositAmount ?? 0) + Number(order.finalAmount ?? 0)
-  }, 0)
-  const netProfit = activeMonthOrders.value.reduce((sum, order) => {
-    return sum + Number(order.netProfit ?? 0)
-  }, 0)
+  // 净利润口径（仅订单维度）：非取消订单订金+尾款-关联成本 + 已取消订单已收订金；未关联支出（设备采购等）不计入，只在总览页体现
+  const netProfit = roundAmount(selectedMonthOrders.value.reduce((sum, order) => {
+    if (isCancelled(order)) {
+      const receivedDeposit = order.depositReceivedAt ? Number(order.depositAmount ?? 0) : 0
+      return sum + receivedDeposit - Number(order.totalCost ?? 0)
+    }
+    return sum + Number(order.depositAmount ?? 0) + Number(order.finalAmount ?? 0) - Number(order.totalCost ?? 0)
+  }, 0))
+  const totalCost = roundAmount(selectedMonthOrders.value.reduce((sum, order) => {
+    return sum + Number(order.totalCost ?? 0)
+  }, 0))
   const typeCounts = typeOptions
     .map((item) => {
       const count = selectedMonthOrders.value.filter((order) => order.orderType === item.value).length
@@ -171,7 +172,7 @@ const summary = computed(() => {
 
   return {
     totalOrders,
-    totalAmount,
+    totalCost,
     netProfit,
     typeCounts,
   }
@@ -519,18 +520,26 @@ function openOverview() {
 
 <template>
   <section class="photography-orders-page" aria-label="摄影订单管理">
-    <PageHeader title="摄影订单" back-to="/tools" back-label="返回工具页" />
-
-    <MonthPicker :model-value="selectedMonth" @update:model-value="selectedMonth = $event" />
+    <PageHeader title="摄影订单" back-to="/tools" back-label="返回工具页">
+      <template #right>
+        <MonthPicker :model-value="selectedMonth" @update:model-value="selectedMonth = $event" />
+        <CommonHeaderActionButton label="查看总览" @click="openOverview">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M21.21 15.89A10 10 0 1 1 8 2.83" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M22 12A10 10 0 0 0 12 2v10z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+          </svg>
+        </CommonHeaderActionButton>
+      </template>
+    </PageHeader>
 
     <section class="orders-summary-card" aria-label="摄影订单汇总">
-      <div class="orders-summary-head">
-        <strong>{{ summary.totalOrders }} 单</strong>
-        <button type="button" class="orders-summary-pill" @click="openOverview">
-          {{ Number(selectedMonth.split('-')[1] || '0') }}月订单
-        </button>
+      <div class="orders-summary-profit-block">
+        <strong class="orders-summary-profit-value" :class="netProfitClass(summary.netProfit)">{{ formatCurrency(summary.netProfit) }}</strong>
+        <div class="orders-summary-facts">
+          <span>本月 <strong>{{ summary.totalOrders }} 单</strong></span>
+          <span>成本 <strong>{{ formatCurrency(summary.totalCost) }}</strong></span>
+        </div>
       </div>
-      <p>总金额 <span class="orders-summary-total">{{ formatCurrency(summary.totalAmount) }}</span> · 净利润 <span :class="['orders-summary-profit', netProfitClass(summary.netProfit)]">{{ formatCurrency(summary.netProfit) }}</span></p>
       <div class="orders-summary-types">
         <article
           v-for="item in summary.typeCounts"
@@ -560,86 +569,17 @@ function openOverview() {
     />
 
     <section v-else class="orders-list" aria-label="摄影订单列表">
-      <article
+      <PhotographyOrderCard
         v-for="order in filteredOrders"
         :key="order.id"
-        :class="['order-card', { 'order-card-expanded': expandedOrderId === order.id }]"
-        @click="toggleOrder(order.id)"
-      >
-        <div class="order-card-top">
-          <div class="order-card-customer">
-            <div>
-              <strong>{{ orderTypeLabel(order.orderType) }}</strong>
-              <p>{{ formatDateTime(order.shootAt) }}</p>
-            </div>
-          </div>
-
-          <div class="order-card-meta">
-            <span :class="['order-card-deposit', depositStatusClass(order)]">{{ depositStatusLabel(order) }}</span>
-            <span :class="['order-card-final', finalStatusClass(order)]">{{ finalStatusLabel(order) }}</span>
-          </div>
-        </div>
-
-        <div class="order-card-amounts">
-          <div class="order-card-amount">
-            <span>订金</span>
-            <strong :class="amountTextClass(order.depositAmount)">{{ formatCurrency(order.depositAmount) }}</strong>
-          </div>
-          <div class="order-card-amount">
-            <span>尾款</span>
-            <strong :class="amountTextClass(order.finalAmount)">{{ formatCurrency(order.finalAmount) }}</strong>
-          </div>
-          <div class="order-card-amount">
-            <span>成本</span>
-            <strong :class="amountTextClass(order.totalCost)">{{ formatCurrency(order.totalCost ?? 0) }}</strong>
-          </div>
-          <div class="order-card-amount">
-            <span>净利润</span>
-            <strong :class="netProfitClass(order.netProfit)">{{ formatCurrency(order.netProfit ?? 0) }}</strong>
-          </div>
-        </div>
-
-        <div class="order-card-bottom">
-          <p v-if="order.address">地址：{{ order.address }}</p>
-          <p v-if="order.contactInfo">联系方式：{{ order.contactInfo }}</p>
-          <p v-if="order.remark">{{ order.remark }}</p>
-        </div>
-
-        <div v-if="expandedOrderId === order.id && (order.costs?.length ?? 0) > 0" class="order-card-costs" @click.stop>
-          <div class="order-card-costs-head">
-            <span>本单成本</span>
-            <strong>{{ formatCurrency(order.totalCost) }}</strong>
-          </div>
-          <p v-for="cost in order.costs" :key="cost.id">
-            {{ formatDateTime(cost.occurredAt) }} · {{ formatCurrency(cost.amount) }}<template v-if="cost.remark"> · {{ cost.remark }}</template>
-          </p>
-        </div>
-
-        <div v-if="expandedOrderId === order.id" class="order-card-actions" @click.stop>
-          <button
-            class="order-card-action order-card-action-cancel"
-            type="button"
-            :disabled="isCancelled(order)"
-            @click="openCancelModal(order)"
-          >
-            {{ isCancelled(order) ? '已取消' : '取消' }}
-          </button>
-          <button class="order-card-action order-card-action-edit" type="button" @click="openEditModal(order)">
-            修改
-          </button>
-          <button class="order-card-action order-card-action-delete" type="button" @click="openDeleteModal(order)">
-            删除
-          </button>
-          <button
-            class="order-card-action order-card-action-primary"
-            type="button"
-            :disabled="isFinalPaid(order) || isCancelled(order)"
-            @click="openCollectModal(order)"
-          >
-            {{ isFinalPaid(order) ? '已收尾款' : '收尾款' }}
-          </button>
-        </div>
-      </article>
+        :order="order"
+        :expanded="expandedOrderId === order.id"
+        @toggle="toggleOrder(order.id)"
+        @cancel="openCancelModal(order)"
+        @edit="openEditModal(order)"
+        @delete="openDeleteModal(order)"
+        @collect="openCollectModal(order)"
+      />
     </section>
 
     <FloatingAddButton aria-label="新增摄影订单" storage-key="photography-order" @click="openCreateModal" />

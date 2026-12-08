@@ -1,4 +1,4 @@
-// PhotographyOrderOverviewPage 的 echarts 图表逻辑（折线趋势 + 两张饼图）。
+// PhotographyOrderOverviewPage 的 echarts 图表逻辑（折线趋势 + 分类分布饼图）。
 import { onBeforeUnmount, ref, type ComputedRef, type Ref } from 'vue'
 import type { ECharts, EChartsCoreOption } from 'echarts'
 import type {
@@ -18,11 +18,9 @@ export function useOverviewCharts(options: {
 
   const lineChartRef = ref<HTMLDivElement | null>(null)
   const pieChartRef = ref<HTMLDivElement | null>(null)
-  const revenuePieChartRef = ref<HTMLDivElement | null>(null)
   let echartsLib: (typeof import('@/utils/echarts-statistics')) | null = null
   let lineChart: ECharts | null = null
   let pieChart: ECharts | null = null
-  let revenuePieChart: ECharts | null = null
 
   function resolveDisplayedTrendPoints() {
     return trendPoints.value
@@ -40,18 +38,11 @@ export function useOverviewCharts(options: {
       pieChart.dispose()
       pieChart = null
     }
-    if (revenuePieChart && revenuePieChartRef.value && revenuePieChart.getDom() !== revenuePieChartRef.value) {
-      revenuePieChart.dispose()
-      revenuePieChart = null
-    }
     if (lineChartRef.value && !lineChart) {
       lineChart = echartsLib.init(lineChartRef.value)
     }
     if (pieChartRef.value && !pieChart) {
       pieChart = echartsLib.init(pieChartRef.value)
-    }
-    if (revenuePieChartRef.value && !revenuePieChart) {
-      revenuePieChart = echartsLib.init(revenuePieChartRef.value)
     }
   }
 
@@ -132,8 +123,10 @@ export function useOverviewCharts(options: {
     lineChart.setOption(option, true)
   }
 
-  function buildPieOption(valueGetter: (item: PhotographyOrderOverviewTypeStat) => number): EChartsCoreOption {
-    return {
+  function renderPieChart() {
+    if (!pieChart) return
+
+    const option: EChartsCoreOption = {
       tooltip: { trigger: 'item' },
       series: [
         {
@@ -145,30 +138,19 @@ export function useOverviewCharts(options: {
           emphasis: { scale: true },
           data: typeStats.value.map((item) => ({
             name: item.label,
-            value: valueGetter(item),
+            value: Number(item.contractAmount || 0),
             itemStyle: { color: typeAccent(item.type) },
           })),
         },
       ],
     }
-  }
 
-  function renderQuantityPieChart() {
-    if (!pieChart) return
-
-    pieChart.setOption(buildPieOption((item) => Number(item.orderCount || 0)), true)
-  }
-
-  function renderRevenuePieChart() {
-    if (!revenuePieChart) return
-
-    revenuePieChart.setOption(buildPieOption((item) => Number(item.contractAmount || 0)), true)
+    pieChart.setOption(option, true)
   }
 
   function handleResize() {
     lineChart?.resize()
     pieChart?.resize()
-    revenuePieChart?.resize()
   }
 
   window.addEventListener('resize', handleResize)
@@ -177,20 +159,16 @@ export function useOverviewCharts(options: {
     window.removeEventListener('resize', handleResize)
     lineChart?.dispose()
     pieChart?.dispose()
-    revenuePieChart?.dispose()
     lineChart = null
     pieChart = null
-    revenuePieChart = null
   })
 
   return {
     lineChartRef,
     pieChartRef,
-    revenuePieChartRef,
     ensureCharts,
     renderLineChart,
-    renderQuantityPieChart,
-    renderRevenuePieChart,
+    renderPieChart,
     handleResize,
   }
 }

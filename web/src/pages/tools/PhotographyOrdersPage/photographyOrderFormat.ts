@@ -62,11 +62,11 @@ export function formatDateTime(value: string) {
   return `${displayDate} ${timePart.slice(0, 5)}`
 }
 
-export function formatCurrency(value: number | string | null | undefined) {
+export function formatCurrency(value: number | string | null | undefined, options: { integer?: boolean } = {}) {
   const amount = Number(value ?? 0)
   return `¥${amount.toLocaleString('zh-CN', {
-    minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: options.integer ? 0 : amount % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: options.integer ? 0 : 2,
   })}`
 }
 

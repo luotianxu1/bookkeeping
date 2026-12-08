@@ -20,25 +20,26 @@ import {
   amountTextClass,
   formatCurrency,
   formatDateLabel,
-  hasOrderFoot,
   isBucketWeekend,
   netProfitClass,
-  orderTypeLabel,
-  receivedAmount,
-  statusClass,
-  statusLabel,
   typeAccent,
 } from '../PhotographyOrdersPage/photographyOrderFormat'
 import { formatLunarLabel } from '../PhotographyOrdersPage/lunarCalendar'
+
+/* 总览页所有金额统一保留整数显示 */
+function formatAmount(value: number | string | null | undefined) {
+  return formatCurrency(value, { integer: true })
+}
+import PhotographyOrderCard from '../PhotographyOrdersPage/PhotographyOrderCard.vue'
 import { useOverviewCharts } from './useOverviewCharts'
 
 const route = useRoute()
 const router = useRouter()
 
 const viewOptions = [
-  { label: '日视图', value: 'calendar', icon: 'calendar-day' },
-  { label: '月视图', value: 'month', icon: 'calendar-month' },
-  { label: '年视图', value: 'year', icon: 'calendar-year' },
+  { label: '月视图', value: 'calendar', icon: 'calendar-day' },
+  { label: '年视图', value: 'month', icon: 'calendar-month' },
+  { label: '总览', value: 'year', icon: 'calendar-year' },
 ] as const
 
 const weekdayLabels = ['一', '二', '三', '四', '五', '六', '日']
@@ -55,12 +56,31 @@ const calendarOrders = ref<PhotographyOrder[]>([])
 const calendarActiveDate = ref<string | null>(resolveInitialDate())
 const isLoading = ref(true)
 const pageError = ref('')
+const expandedOrderId = ref<number | null>(null)
 
 let requestSerial = 0
 
 const summary = computed(() => overview.value?.summary ?? null)
-const netProfitValue = computed(() => Number(summary.value?.netProfit ?? 0))
-const totalCostValue = computed(() => Number(summary.value?.totalCostAmount ?? 0))
+// 顶部卡净利润与订单页同口径：非取消订单订金+尾款 + 取消单已收订金 - 关联成本（与到账状态无关）
+// 成本为全部摄影成本（含未关联订单的支出，如设备采购）
+const orderNetProfitValue = computed(() => {
+  const value = summary.value?.orderNetProfit
+  return value == null ? Number(summary.value?.netProfit ?? 0) : Number(value)
+})
+const orderCostValue = computed(() => Number(summary.value?.totalCostAmount ?? 0))
+const scopeLabel = computed(() => {
+  if (viewMode.value === 'calendar') return '本月'
+  if (viewMode.value === 'month') return '全年'
+  return '近5年'
+})
+const heroAccents = ['brand', 'blue', 'green'] as const
+const heroTypeStats = computed(() => typeStats.value
+  .filter((item) => Number(item.orderCount ?? 0) > 0)
+  .sort((left, right) => Number(right.orderCount ?? 0) - Number(left.orderCount ?? 0))
+  .map((item, index) => ({
+    ...item,
+    accent: heroAccents[index % heroAccents.length],
+  })))
 const orders = computed(() => (viewMode.value === 'calendar' ? calendarOrders.value : overview.value?.orders ?? []))
 const trendPoints = computed(() => overview.value?.trendPoints ?? [])
 const typeStats = computed(() => overview.value?.typeStats ?? [])
@@ -96,18 +116,38 @@ const trendSeriesName = computed(() => {
 })
 
 const lineHasData = computed(() => trendPoints.value.some((item) => Number(item.contractAmount) > 0 || Number(item.orderCount) > 0))
-const quantityPieHasData = computed(() => typeStats.value.some((item) => Number(item.orderCount) > 0))
-const revenuePieHasData = computed(() => typeStats.value.some((item) => Number(item.contractAmount) > 0))
+const pieHasData = computed(() => typeStats.value.some((item) => Number(item.contractAmount) > 0))
+
+const legendItems = computed(() => {
+  const total = typeStats.value.reduce((sum, item) => sum + Number(item.contractAmount ?? 0), 0)
+  return typeStats.value.map((item) => ({
+    ...item,
+    share: total > 0 ? Math.round((Number(item.contractAmount ?? 0) / total) * 100) : 0,
+  }))
+})
+
+const panelSummary = computed(() => {
+  let count = 0
+  let profit = 0
+  for (const bucket of buckets.value) {
+    if (!bucket.currentScope) continue
+    count += Number(bucket.orderCount ?? 0)
+    profit += Number(bucket.netProfit ?? 0)
+  }
+  return { count, profit }
+})
 
 const {
   lineChartRef,
   pieChartRef,
-  revenuePieChartRef,
   ensureCharts,
   renderLineChart,
-  renderQuantityPieChart,
-  renderRevenuePieChart,
+  renderPieChart,
 } = useOverviewCharts({ trendPoints, typeStats, viewMode, trendSeriesName })
+
+function toggleOrderExpand(orderId: number) {
+  expandedOrderId.value = expandedOrderId.value === orderId ? null : orderId
+}
 
 onMounted(() => {
   void loadOverview()
@@ -141,8 +181,7 @@ watch(
     await nextTick()
     await ensureCharts()
     renderLineChart()
-    renderQuantityPieChart()
-    renderRevenuePieChart()
+    renderPieChart()
   },
   { deep: true },
 )
@@ -341,49 +380,50 @@ function resolveInitialYear() {
   const raw = Number(route.query.anchor)
   return Number.isFinite(raw) && raw > 2000 ? raw : new Date().getFullYear()
 }
-
-function formatDateTime(value: string) {
-  const [datePart = '', timePart = ''] = value.replace('T', ' ').split(' ')
-  return `${datePart.replace(/-/g, '.')} ${timePart.slice(0, 5)}`
-}
 </script>
 
 <template>
   <section class="photography-order-overview-page" aria-label="摄影订单总览">
-    <PageHeader title="订单总览" back-to="/tools/photography-orders" back-label="返回订单页" />
-
-    <SegmentedControl v-model="viewMode" :options="viewOptions" label="订单总览视图切换" variant="brand" />
-
-    <section class="overview-hero">
-      <div class="overview-picker-row">
+    <PageHeader title="订单总览" back-to="/tools/photography-orders" back-label="返回订单页">
+      <template #right>
         <MonthPicker
           v-if="viewMode === 'calendar'"
+          class="overview-header-picker"
           :model-value="calendarMonth"
           @update:model-value="calendarMonth = $event"
         />
         <YearPicker
           v-else-if="viewMode === 'month'"
+          class="overview-header-picker"
           :model-value="monthYear"
           @update:model-value="monthYear = $event"
         />
-      </div>
+        <YearPicker
+          v-else
+          class="overview-header-picker"
+          :model-value="yearWindowEnd"
+          @update:model-value="yearWindowEnd = $event"
+        />
+      </template>
+    </PageHeader>
 
-      <div class="overview-stats-grid">
-        <article class="overview-stat-card">
-          <span>总单数</span>
-          <strong>{{ summary?.totalOrders ?? 0 }}</strong>
-        </article>
-        <article class="overview-stat-card">
-          <span>总金额</span>
-          <strong :class="amountTextClass(summary?.totalContractAmount)">{{ formatCurrency(summary?.totalContractAmount) }}</strong>
-        </article>
-        <article class="overview-stat-card">
-          <span>摄影成本</span>
-          <strong :class="amountTextClass(totalCostValue)">{{ formatCurrency(totalCostValue) }}</strong>
-        </article>
-        <article class="overview-stat-card">
-          <span>净利润</span>
-          <strong :class="netProfitClass(netProfitValue)">{{ formatCurrency(netProfitValue) }}</strong>
+    <SegmentedControl v-model="viewMode" :options="viewOptions" label="订单总览视图切换" variant="brand" />
+
+    <section class="overview-hero">
+      <div class="overview-hero-profit">
+        <strong class="overview-hero-value" :class="netProfitClass(orderNetProfitValue)">{{ formatAmount(orderNetProfitValue) }}</strong>
+        <div class="overview-hero-facts">
+          <span>{{ scopeLabel }} <strong>{{ summary?.totalOrders ?? 0 }} 单</strong></span>
+          <span>成本 <strong>{{ formatAmount(orderCostValue) }}</strong></span>
+        </div>
+      </div>
+      <div v-if="heroTypeStats.length > 0" class="overview-hero-types">
+        <article
+          v-for="item in heroTypeStats"
+          :key="item.type"
+          :class="['overview-hero-type', `overview-hero-type--${item.accent}`]"
+        >
+          <strong>{{ item.label }} {{ item.orderCount }}</strong>
         </article>
       </div>
     </section>
@@ -395,6 +435,9 @@ function formatDateTime(value: string) {
       <section class="overview-panel">
         <div class="overview-panel-head">
           <strong>{{ bucketSectionTitle }}</strong>
+          <span v-if="panelSummary.count > 0" class="overview-panel-summary">
+            共 {{ panelSummary.count }} 单 · 净利润 <b :class="netProfitClass(panelSummary.profit)">{{ formatAmount(panelSummary.profit) }}</b>
+          </span>
         </div>
 
         <div v-if="viewMode === 'calendar'" class="calendar-weekdays">
@@ -430,12 +473,10 @@ function formatDateTime(value: string) {
             <template v-else>
               <div class="bucket-card-head">
                 <strong>{{ bucket.label }}</strong>
-              </div>
-              <div class="bucket-card-metrics">
                 <span>{{ bucket.orderCount }} 单</span>
-                <b :class="amountTextClass(bucket.contractAmount)">{{ formatCurrency(bucket.contractAmount) }}</b>
-                <span>净赚 <b :class="netProfitClass(bucket.netProfit)">{{ formatCurrency(bucket.netProfit) }}</b></span>
               </div>
+              <strong class="bucket-card-amount" :class="amountTextClass(bucket.contractAmount)">{{ formatAmount(bucket.contractAmount) }}</strong>
+              <span class="bucket-card-profit"><i>净利润</i><b :class="netProfitClass(bucket.netProfit)">{{ formatAmount(bucket.netProfit) }}</b></span>
             </template>
           </button>
         </div>
@@ -450,35 +491,14 @@ function formatDateTime(value: string) {
         <p v-if="orders.length === 0" class="overview-empty">当前周期暂无订单</p>
 
         <div v-else class="overview-order-list">
-          <article v-for="order in orders" :key="order.id" class="overview-order-card">
-            <div class="overview-order-head">
-              <div>
-                <strong>{{ orderTypeLabel(order.orderType) }}</strong>
-                <p>{{ formatDateTime(order.shootAt) }}</p>
-              </div>
-              <div class="overview-order-tags">
-                <span class="overview-order-tag" :style="{ color: typeAccent(order.orderType), backgroundColor: `${typeAccent(order.orderType)}14` }">
-                  {{ orderTypeLabel(order.orderType) }}
-                </span>
-                <span :class="['overview-order-tag', 'overview-order-tag--status', statusClass(order)]">
-                  {{ statusLabel(order) }}
-                </span>
-              </div>
-            </div>
-
-            <div class="overview-order-metrics">
-              <div>
-                <span>已收收入</span>
-                <strong :class="['income', amountTextClass(receivedAmount(order))]">{{ formatCurrency(receivedAmount(order)) }}</strong>
-              </div>
-            </div>
-
-            <div v-if="hasOrderFoot(order)" class="overview-order-foot">
-              <p v-if="order.address">地址：{{ order.address }}</p>
-              <p v-if="order.contactInfo">联系方式：{{ order.contactInfo }}</p>
-              <p v-if="order.remark">备注：{{ order.remark }}</p>
-            </div>
-          </article>
+          <PhotographyOrderCard
+            v-for="order in orders"
+            :key="order.id"
+            :order="order"
+            :expanded="expandedOrderId === order.id"
+            :show-actions="false"
+            @toggle="toggleOrderExpand(order.id)"
+          />
         </div>
       </section>
 
@@ -499,34 +519,16 @@ function formatDateTime(value: string) {
               <strong>分类分布</strong>
             </div>
           </div>
-          <div v-if="!quantityPieHasData" class="chart-empty">当前周期暂无分类分布数据</div>
+          <div v-if="!pieHasData" class="chart-empty">当前周期暂无分类分布数据</div>
           <div v-else ref="pieChartRef" class="chart-surface chart-surface--pie"></div>
-          <div v-if="quantityPieHasData" class="type-legend">
-            <article v-for="item in typeStats" :key="item.type" class="type-legend-item">
+          <div v-if="pieHasData" class="type-legend">
+            <article v-for="item in legendItems" :key="item.type" class="type-legend-item">
               <span class="type-dot" :style="{ backgroundColor: typeAccent(item.type) }"></span>
               <div>
                 <strong>{{ item.label }}</strong>
-                <p>{{ item.orderCount }} 单</p>
+                <p>{{ item.orderCount }} 单 · {{ formatAmount(item.contractAmount) }}</p>
               </div>
-            </article>
-          </div>
-        </article>
-
-        <article class="chart-card">
-          <div class="chart-card-head">
-            <div>
-              <strong>收益类型</strong>
-            </div>
-          </div>
-          <div v-if="!revenuePieHasData" class="chart-empty">当前周期暂无收益类型数据</div>
-          <div v-else ref="revenuePieChartRef" class="chart-surface chart-surface--pie"></div>
-          <div v-if="revenuePieHasData" class="type-legend">
-            <article v-for="item in typeStats" :key="`revenue-${item.type}`" class="type-legend-item">
-              <span class="type-dot" :style="{ backgroundColor: typeAccent(item.type) }"></span>
-              <div>
-                <strong>{{ item.label }}</strong>
-                <p>{{ formatCurrency(item.contractAmount) }}</p>
-              </div>
+              <span class="type-legend-share">{{ item.share }}%</span>
             </article>
           </div>
         </article>

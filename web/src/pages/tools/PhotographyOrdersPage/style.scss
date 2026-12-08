@@ -6,43 +6,71 @@
 }
 
 .orders-summary-card {
+  position: relative;
   display: grid;
-  gap: var(--space-10);
-  padding: 14px;
-  border: 1px solid var(--color-border-blue);
+  gap: var(--space-8);
+  padding: 12px 14px;
+  border: 1px solid var(--color-top-card-border);
   border-radius: var(--radius-20);
   background: var(--color-top-card-gradient);
-  box-shadow: var(--color-finance-card-shadow);
+  box-shadow: var(--color-top-card-shadow);
 }
 
-.orders-summary-head {
+/* 氛围层：低透明度噪点，提升渐变卡质感。 */
+.orders-summary-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0.05;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.orders-summary-profit-block {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-12);
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-8);
 }
 
-.orders-summary-head strong {
-  color: var(--color-text-primary);
-  font-size: 34px;
-  line-height: 1;
-}
-
-.orders-summary-pill {
-  border: 1px solid var(--color-border-blue);
-  padding: 5px 10px;
-  border-radius: var(--radius-pill);
-  color: var(--color-brand);
-  font-size: var(--font-size-11);
+.orders-summary-profit-value {
+  font-size: var(--font-size-28);
   font-weight: 700;
-  background: var(--color-bg-brand-soft);
-  cursor: pointer;
+  line-height: 1.1;
+  letter-spacing: 0;
+
+  &.is-profit {
+    color: var(--color-danger);
+  }
+
+  &.is-loss {
+    color: var(--color-success);
+  }
+
+  &.is-zero {
+    color: var(--color-finance-home-label);
+  }
 }
 
-.orders-summary-card > p {
-  color: var(--color-text-secondary);
+.orders-summary-facts {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-10);
+  margin-left: auto;
+  color: var(--color-finance-home-label);
   font-size: var(--font-size-12);
-  margin: 0;
+}
+
+.orders-summary-facts strong {
+  font-size: var(--font-size-12);
+  font-weight: 700;
+}
+
+.orders-summary-facts strong {
+  color: var(--color-finance-home-title);
+  font-weight: 700;
 }
 
 .orders-summary-types {
@@ -97,241 +125,6 @@
 .orders-list {
   display: grid;
   gap: var(--space-8);
-}
-
-.order-card {
-  display: grid;
-  gap: var(--space-8);
-  padding: 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-16);
-  background: var(--color-bg-card);
-  box-shadow: var(--color-shadow-soft);
-  cursor: pointer;
-}
-
-.order-card-expanded {
-  border-color: var(--color-bg-sky-grad-2);
-  box-shadow: 0 8px 18px var(--color-ring-focus);
-}
-
-.order-card-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-8);
-}
-
-.order-card-customer {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-}
-
-.order-card-avatar {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-pill);
-  color: var(--color-brand);
-  font-size: var(--font-size-14);
-  font-weight: 700;
-  background: var(--color-bg-brand-tint);
-}
-
-.order-card-customer strong {
-  display: block;
-  color: var(--color-text-primary);
-  font-size: var(--font-size-14);
-}
-
-.order-card-customer p,
-.order-card-bottom p {
-  margin: 0;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-12);
-  line-height: 1.35;
-}
-
-.order-card-meta {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.order-card-type,
-.order-card-deposit,
-.order-card-final {
-  padding: 0 8px;
-  min-height: 22px;
-  display: inline-grid;
-  place-items: center;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-12);
-  font-weight: 700;
-}
-
-.order-card-type {
-  color: var(--color-warning-strong);
-  background: var(--color-warning-soft);
-}
-
-.order-card-deposit {
-  color: var(--color-orange);
-  background: var(--color-warning-soft);
-}
-
-.order-card-deposit--shot {
-  color: var(--color-success-strong);
-  background: var(--color-bg-success-soft);
-}
-
-.order-card-deposit--pending {
-  color: var(--color-orange);
-  background: var(--color-warning-soft);
-}
-
-.order-card-deposit--cancelled,
-.order-card-final--cancelled {
-  color: var(--color-text-muted);
-  background: var(--color-bg-soft);
-}
-
-.order-card-final {
-  color: var(--color-brand);
-  background: var(--color-bg-brand-soft);
-}
-
-.order-card-final--paid {
-  color: var(--color-success-strong);
-  background: var(--color-bg-success-soft);
-}
-
-.order-card-final--pending {
-  color: var(--color-brand);
-  background: var(--color-bg-brand-soft);
-}
-
-.order-card-final--empty {
-  color: var(--color-text-muted);
-  background: var(--color-bg-soft);
-}
-
-.order-card-amounts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-6);
-}
-
-.order-card-amount {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
-  padding: 8px 10px;
-  border-radius: var(--radius-12);
-  background: var(--color-bg-card-soft);
-}
-
-.order-card-amount span {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-11);
-  font-weight: 600;
-}
-
-.order-card-amount strong {
-  color: var(--color-danger);
-  font-size: var(--font-size-13);
-}
-
-.order-card-amount strong.is-loss {
-  color: var(--color-success);
-}
-
-.order-card-amount strong.is-zero {
-  color: var(--color-text-muted);
-}
-
-.order-card-bottom {
-  display: grid;
-  gap: 2px;
-}
-
-.order-card-costs {
-  display: grid;
-  gap: 4px;
-  padding: var(--space-8) var(--space-10);
-  border-radius: var(--radius-12);
-  background: var(--color-surface-muted, rgba(0, 0, 0, 0.04));
-}
-
-.order-card-costs-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: var(--font-size-12);
-
-  span {
-    color: var(--color-text-secondary);
-  }
-
-  strong {
-    color: var(--color-danger);
-  }
-}
-
-.order-card-costs p {
-  margin: 0;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-12);
-  line-height: 1.35;
-}
-
-.order-card-actions {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-8);
-}
-
-.order-card-action {
-  min-height: 38px;
-  border-radius: var(--radius-14);
-  font-size: var(--font-size-13);
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.order-card-action-delete {
-  border: 1px solid var(--color-danger-soft);
-  color: var(--color-danger);
-  background: var(--color-bg-card);
-}
-
-.order-card-action-edit {
-  border: 1px solid var(--color-border-blue);
-  color: var(--color-brand);
-  background: var(--color-bg-brand-soft);
-}
-
-.order-card-action-cancel {
-  border: 1px solid var(--color-border);
-  color: var(--color-text-tertiary);
-  background: var(--color-bg-card);
-}
-
-.order-card-action-primary {
-  border: none;
-  color: var(--color-text-inverse);
-  background: linear-gradient(180deg, var(--color-brand-strong) 0%, var(--color-brand) 100%);
-}
-
-.order-card-action:disabled,
-.order-card-action-primary:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 
 .order-form,
@@ -448,23 +241,20 @@
   background: var(--color-danger);
 }
 
-.orders-summary-profit {
-  font-weight: 700;
-
-  &.is-profit {
-    color: var(--color-danger);
-  }
-
-  &.is-loss {
-    color: var(--color-success);
-  }
-
-  &.is-zero {
-    color: var(--color-text-muted);
-  }
+/* header 右上角紧凑时间选择器：与总览页一致，字号颜色为组件默认值 */
+.page-header :deep(.month-picker) {
+  min-height: 32px;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-card-soft);
 }
 
-.orders-summary-total {
-  color: var(--color-danger);
-  font-weight: 700;
+/* 抵消 .page-header-action 对插槽按钮的 brand 染色，还原组件默认文字色 */
+.page-header :deep(.month-picker-label) {
+  color: var(--color-text-primary);
+}
+
+.page-header :deep(.month-picker-arrow) {
+  color: var(--color-text-muted);
 }
