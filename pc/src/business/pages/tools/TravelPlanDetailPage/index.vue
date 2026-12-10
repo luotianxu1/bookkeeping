@@ -518,10 +518,15 @@ function showFeedback(message: string, type: 'success' | 'error') {
 
 async function loadDetail(silent = false) {
   const currentUser = getStoredCurrentUser()
-  const planId = Number(route.params.planId ?? 1)
+  const planId = Number(route.params.planId)
   const preferredDayIndex = activeDayIndex.value
-  if (!currentUser || Number.isNaN(planId)) {
+  if (!currentUser) {
     loadError.value = '请先登录后查看旅行详情'
+    isLoading.value = false
+    return
+  }
+  if (!Number.isInteger(planId) || planId <= 0) {
+    loadError.value = '旅行计划不存在或已被删除，请返回列表后重新进入。'
     isLoading.value = false
     return
   }

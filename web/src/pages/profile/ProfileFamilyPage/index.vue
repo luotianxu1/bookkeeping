@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '@/components/common/PageHeader/index.vue'
+import CommonConfirmSheet from '@/components/common/CommonConfirmSheet/index.vue'
 import {
   createFamily,
   getFamilyOverview,
@@ -18,6 +19,8 @@ const isLoading = ref(true)
 const isCreating = ref(false)
 const isJoining = ref(false)
 const unbindingMemberId = ref<number | null>(null)
+const pendingUnbindMember = ref<FamilyMember | null>(null)
+const unbindError = ref('')
 const familyOverview = ref<FamilyOverview>({
   hasFamily: false,
   inviteCode: null,
@@ -119,22 +122,35 @@ async function handleCopyInviteCode() {
   }
 }
 
-async function handleMemberAction(member: FamilyMember) {
+function handleMemberAction(member: FamilyMember) {
   if (!member.canUnbind || unbindingMemberId.value === member.userId) {
     return
   }
+  pendingUnbindMember.value = member
+  unbindError.value = ''
+}
 
-  if (!window.confirm(`确认解绑 ${member.displayName} 吗？`)) {
+function closeUnbindConfirm() {
+  if (unbindingMemberId.value !== null) {
     return
   }
+  pendingUnbindMember.value = null
+  unbindError.value = ''
+}
 
+async function confirmUnbind() {
+  const member = pendingUnbindMember.value
+  if (!member || unbindingMemberId.value !== null) {
+    return
+  }
   unbindingMemberId.value = member.userId
-  errorMessage.value = ''
+  unbindError.value = ''
   try {
     familyOverview.value = await unbindFamilyMember(member.userId)
+    pendingUnbindMember.value = null
     pageMessage.value = '已解绑该家庭成员，当前列表仅展示已绑定成员。'
   } catch (error) {
-    errorMessage.value = error instanceof ApiError ? error.message : '解绑失败，请稍后再试'
+    unbindError.value = error instanceof ApiError ? error.message : '解绑失败，请稍后再试'
   } finally {
     unbindingMemberId.value = null
   }
@@ -231,6 +247,17 @@ async function handleMemberAction(member: FamilyMember) {
         </div>
       </template>
     </section>
+
+    <CommonConfirmSheet
+      :model-value="pendingUnbindMember !== null"
+      title="解绑家庭成员"
+      :message="`确认解绑 ${pendingUnbindMember?.displayName ?? ''} 吗？解绑后该成员将不再共享家庭数据。`"
+      confirm-text="确认解绑"
+      :loading="unbindingMemberId !== null"
+      :error="unbindError"
+      @update:model-value="closeUnbindConfirm"
+      @confirm="confirmUnbind"
+    />
   </section>
 </template>
 

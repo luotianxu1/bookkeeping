@@ -9,6 +9,7 @@ import CommonHeaderRefreshButton from '@/components/common/CommonHeaderRefreshBu
 import CommonLoading from '@/components/common/CommonLoading/index.vue'
 import CommonInput from '@/components/common/CommonInput/index.vue'
 import CommonModal from '@/components/common/CommonModal/index.vue'
+import CommonConfirmSheet from '@/components/common/CommonConfirmSheet/index.vue'
 import {
   createInvestmentFixedExpense,
   deleteInvestmentFixedExpense,
@@ -56,6 +57,8 @@ const renewalExpenseItems = ref<FixedExpenseItem[]>([])
 const isExpenseEditing = ref(false)
 const showExpenseModal = ref(false)
 const editingExpenseId = ref<number | null>(null)
+const pendingDeleteExpense = ref<FixedExpenseItem | null>(null)
+const deleteExpenseError = ref('')
 const expenseName = ref('')
 const expenseAmount = ref('')
 const expenseError = ref('')
@@ -402,19 +405,30 @@ function toggleExpenseEditing() {
   isExpenseEditing.value = !isExpenseEditing.value
 }
 
-function deleteExpenseItem(id: number) {
-  void removeExpenseItem(id)
+function deleteExpenseItem(item: FixedExpenseItem) {
+  if (!item.editable || pendingDeleteExpense.value) {
+    return
+  }
+  pendingDeleteExpense.value = item
+  deleteExpenseError.value = ''
 }
 
-async function removeExpenseItem(id: number) {
-  if (!currentUserId.value) {
+function closeDeleteExpenseConfirm() {
+  pendingDeleteExpense.value = null
+  deleteExpenseError.value = ''
+}
+
+async function confirmDeleteExpense() {
+  const item = pendingDeleteExpense.value
+  if (!item || !currentUserId.value) {
     return
   }
   try {
-    await deleteInvestmentFixedExpense(id, currentUserId.value)
+    await deleteInvestmentFixedExpense(item.id, currentUserId.value)
+    pendingDeleteExpense.value = null
     await refreshExpenseItems()
   } catch (error) {
-    pageError.value = getErrorMessage(error, '删除固定支出失败')
+    deleteExpenseError.value = getErrorMessage(error, '删除固定支出失败')
   }
 }
 </script>
@@ -493,7 +507,7 @@ async function removeExpenseItem(id: number) {
                   />
                 </svg>
               </button>
-              <button type="button" class="expense-action-icon danger" aria-label="删除" @click="deleteExpenseItem(item.id)">
+              <button type="button" class="expense-action-icon danger" aria-label="删除" @click="deleteExpenseItem(item)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path
                     d="M9 3.75h6a1.25 1.25 0 0 1 1.25 1.25V6H20a.75.75 0 0 1 0 1.5h-1.03l-.72 10.12A2.5 2.5 0 0 1 15.76 20H8.24a2.5 2.5 0 0 1-2.49-2.38L5.03 7.5H4a.75.75 0 0 1 0-1.5h3.75V5A1.25 1.25 0 0 1 9 3.75Zm1.5 2.25h3V5.25h-3V6Zm-3.24 1.5.68 9.99c.03.53.47.95 1 .95h7.52c.53 0 .97-.42 1-.95l.68-9.99H7.26Zm2.49 2.25a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0v-4.5a.75.75 0 0 1 .75-.75Zm4.5 0a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0v-4.5a.75.75 0 0 1 .75-.75Z"
@@ -600,6 +614,16 @@ async function removeExpenseItem(id: number) {
         </div>
       </template>
     </CommonModal>
+
+    <CommonConfirmSheet
+      :model-value="pendingDeleteExpense !== null"
+      title="删除固定支出"
+      :message="`确认删除「${pendingDeleteExpense?.name ?? ''}」这条固定支出吗？删除后相关收息覆盖测算会同步更新。`"
+      confirm-text="确认删除"
+      :error="deleteExpenseError"
+      @update:model-value="closeDeleteExpenseConfirm"
+      @confirm="confirmDeleteExpense"
+    />
   </section>
 </template>
 

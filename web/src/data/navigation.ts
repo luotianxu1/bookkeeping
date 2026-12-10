@@ -1,4 +1,4 @@
-// 底部导航静态数据：对应 Pencil 设计稿里的四个主入口。
+// 底部导航静态数据：定义底部导航的四个主入口。
 import type { NavItem } from '@/types/navigation'
 
 export const mainNavItems: NavItem[] = [

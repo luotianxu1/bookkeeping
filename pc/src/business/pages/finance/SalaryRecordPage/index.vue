@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import DesktopRecordList from '@/business/components/DesktopRecordList.vue'
+import { confirmAction } from '@/business/utils/confirm'
 import AmountText from '@/business/components/common/AmountText/index.vue'
 
 import MetricStrip from '@/business/components/MetricStrip.vue'
@@ -152,6 +153,9 @@ async function submitRecord() {
 async function removeRecord() {
   const currentUser = getStoredCurrentUser()
   if (!currentUser || !editingRecord.value) {
+    return
+  }
+  if (!(await confirmAction('确认删除这条工资记录吗？删除后相关工资统计会同步更新。'))) {
     return
   }
 

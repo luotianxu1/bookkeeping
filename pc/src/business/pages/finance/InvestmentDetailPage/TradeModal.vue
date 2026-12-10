@@ -35,6 +35,7 @@ import {
   tradeTimeSlotOptions,
   type TradeFundFeeMode,
 } from './utils'
+import { roundToCents } from '@/business/utils/format'
 import { getErrorMessage } from '@/business/api/request'
 
 const submission = useIdempotentSubmit()
@@ -294,7 +295,7 @@ function getTradeFundSellFeeAmountValue() {
   if (!Number.isFinite(feeRate) || feeRate < 0) {
     return NaN
   }
-  return Number((amount * feeRate).toFixed(2))
+  return roundToCents(amount * feeRate)
 }
 
 function getTradeFundSellFeeAmountPayload() {
@@ -504,11 +505,8 @@ async function submitTrade() {
         quantity:
           currentTradeAction.value === 'sell' ? Number(quantity.toFixed(6)) : 0,
         price: null,
-        amount: Number(
-          (currentTradeAction.value === 'buy'
-            ? amount
-            : getTradeAmountValue()
-          ).toFixed(2),
+        amount: roundToCents(
+          currentTradeAction.value === 'buy' ? amount : getTradeAmountValue(),
         ),
         feeAmount:
           currentTradeAction.value === 'sell'
@@ -590,8 +588,8 @@ async function submitTrade() {
         tradeType: currentTradeAction.value,
         quantity: Number(quantity.toFixed(6)),
         price,
-        amount: Number(amount.toFixed(2)),
-        feeAmount: 0,
+      amount: roundToCents(amount),
+      feeAmount: 0,
         taxAmount: 0,
         currencyCode: currentPosition.value.currencyCode || 'CNY',
         tradeAt: resolvedTradeAt,

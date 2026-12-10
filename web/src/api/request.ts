@@ -157,13 +157,53 @@ export const marketRequest = createRequest({ service: 'market' })
 //   requestGet(client, url, { signal: controller.signal })
 //   controller.abort()  // 参数变更或页面卸载时中止旧请求
 
+/** GET 弱网重试的退避间隔：最多自动重试 2 次（400ms → 1000ms） */
+const GET_RETRY_DELAYS_MS = [400, 1000]
+
+/** 是否为值得重试的网络级失败（断网/超时/5xx）；主动取消与 4xx 业务错误不重试 */
+function isRetryableError(error: unknown): boolean {
+    if (isCancelRequest(error)) {
+        return false
+    }
+    if (error instanceof ApiError) {
+        return error.status === undefined || error.status >= 500
+    }
+    if (error instanceof AxiosError) {
+        return !error.response || error.response.status >= 500
+    }
+    return false
+}
+
+function delay(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+        setTimeout(resolve, ms)
+    })
+}
+
 export async function requestGet<T>(
     client: ReturnType<typeof createRequest>,
     url: string,
     config?: AxiosRequestConfig,
 ) {
-    const response = await client.get<ApiResponse<T> | T>(url, config)
-    return unwrapApiResponse<T>(response.data, response.status)
+    let lastError: unknown = null
+    for (let attempt = 0; attempt <= GET_RETRY_DELAYS_MS.length; attempt += 1) {
+        try {
+            const response = await client.get<ApiResponse<T> | T>(url, config)
+            return unwrapApiResponse<T>(response.data, response.status)
+        } catch (error) {
+            lastError = error
+            // 弱网兜底：仅对网络级失败退避重试；调用方已取消（AbortController 中止）时立即抛出
+            const canRetry =
+                attempt < GET_RETRY_DELAYS_MS.length &&
+                isRetryableError(error) &&
+                config?.signal?.aborted !== true
+            if (!canRetry) {
+                throw error
+            }
+            await delay(GET_RETRY_DELAYS_MS[attempt])
+        }
+    }
+    throw lastError
 }
 
 export async function requestPost<T, D = unknown>(

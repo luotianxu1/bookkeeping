@@ -48,7 +48,6 @@ const viewMode = ref<PhotographyOrderOverviewView>(resolveInitialView())
 const calendarMonth = ref(resolveInitialMonth())
 const calendarSelectedDate = ref<string | null>(resolveInitialDate())
 const monthYear = ref(resolveInitialYear())
-const yearWindowEnd = ref(resolveInitialYear())
 
 const overview = ref<PhotographyOrderOverview | null>(null)
 const calendarBuckets = ref<PhotographyOrderOverviewBucket[]>([])
@@ -71,7 +70,7 @@ const orderCostValue = computed(() => Number(summary.value?.totalCostAmount ?? 0
 const scopeLabel = computed(() => {
   if (viewMode.value === 'calendar') return '本月'
   if (viewMode.value === 'month') return '全年'
-  return '近5年'
+  return '全部年份'
 })
 const heroAccents = ['brand', 'blue', 'green'] as const
 const heroTypeStats = computed(() => typeStats.value
@@ -106,7 +105,7 @@ const periodTitle = computed(() => {
 const bucketSectionTitle = computed(() => {
   if (viewMode.value === 'calendar') return '拍摄日历'
   if (viewMode.value === 'month') return '全年月份概览'
-  return '近5年年份概览'
+  return '年份概览'
 })
 
 const trendSeriesName = computed(() => {
@@ -169,12 +168,6 @@ watch(monthYear, () => {
   }
 })
 
-watch(yearWindowEnd, () => {
-  if (viewMode.value === 'year') {
-    void loadOverview()
-  }
-})
-
 watch(
   () => overview.value,
   async () => {
@@ -220,8 +213,6 @@ async function loadOverview() {
       if (String(monthYear.value) !== response.anchor) {
         monthYear.value = Number(response.anchor)
       }
-    } else if (String(yearWindowEnd.value) !== response.anchor) {
-      yearWindowEnd.value = Number(response.anchor)
     }
 
     void router.replace({
@@ -298,7 +289,6 @@ function buildQuery(userId: number) {
   return {
     userId,
     view: 'year' as const,
-    anchor: String(yearWindowEnd.value),
   }
 }
 
@@ -318,7 +308,6 @@ function buildRouteQuery() {
   }
   return {
     view: 'year',
-    anchor: String(yearWindowEnd.value),
   }
 }
 
@@ -397,12 +386,6 @@ function resolveInitialYear() {
           class="overview-header-picker"
           :model-value="monthYear"
           @update:model-value="monthYear = $event"
-        />
-        <YearPicker
-          v-else
-          class="overview-header-picker"
-          :model-value="yearWindowEnd"
-          @update:model-value="yearWindowEnd = $event"
         />
       </template>
     </PageHeader>

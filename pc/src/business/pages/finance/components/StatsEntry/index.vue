@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 首页快捷入口：按设计稿展示 4 个正方形入口。
+// 首页快捷入口：展示 4 个正方形入口。
 import FeatureIcon, {
   type FeatureIconKey,
 } from '@/business/components/common/FeatureIcon/index.vue'

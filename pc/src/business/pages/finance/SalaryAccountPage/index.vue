@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatPercentageText } from '@/business/utils/percentage'
+import { confirmAction } from '@/business/utils/confirm'
 
 import MetricStrip from '@/business/components/MetricStrip.vue'
 import PagePanel from '@/business/components/PagePanel.vue'
@@ -244,6 +245,9 @@ async function submitRecord() {
 async function removeRecord() {
   const currentUser = getStoredCurrentUser()
   if (!currentUser || !editingRecord.value || !canDeleteRecord.value) {
+    return
+  }
+  if (!(await confirmAction('确认删除这条工资账户调账记录吗？删除后账户余额与相关统计会同步更新。'))) {
     return
   }
 

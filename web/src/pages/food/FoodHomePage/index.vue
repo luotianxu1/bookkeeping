@@ -8,6 +8,7 @@ import {
   createFoodOrder,
   getFoodDishes,
   getFoodHome,
+  getFoodOrder,
   type FoodDish,
   type FoodHomeData,
   type FoodManagementCard,
@@ -64,6 +65,18 @@ async function loadPage() {
   }
 }
 
+/** Fisher-Yates 无偏洗牌：返回一个新的乱序数组，不改动入参 */
+function shuffleDishes<T>(list: T[]): T[] {
+  const result = [...list]
+  for (let i = result.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const temp = result[i]
+    result[i] = result[j]
+    result[j] = temp
+  }
+  return result
+}
+
 async function createTodayMenu() {
   const currentUser = getStoredCurrentUser()
   if (!currentUser) {
@@ -79,7 +92,29 @@ async function createTodayMenu() {
       })
     }
 
-    const picks = [...publishedDishes.value].sort(() => Math.random() - 0.5).slice(0, 3)
+    // 按 id 去重，避免同一菜品重复入选
+    const uniqueDishes = Array.from(new Map(publishedDishes.value.map((dish) => [dish.id, dish])).values())
+
+    // 尽量避开最近一单已选菜品；拉取失败不影响生成菜单
+    const recentDishIds = new Set<number>()
+    const latestOrderId = homeData.value?.recentMenus?.[0]?.orderId
+    if (latestOrderId) {
+      try {
+        const latestOrder = await getFoodOrder(latestOrderId)
+        latestOrder.dishes.forEach((item) => recentDishIds.add(item.dishId))
+      } catch {
+        // 忽略：无法读取最近菜单时退化为纯随机
+      }
+    }
+    const freshPool = uniqueDishes.filter((dish) => !recentDishIds.has(dish.id))
+
+    let picks = shuffleDishes(freshPool).slice(0, 3)
+    if (picks.length < 3) {
+      // 新鲜菜品不足时用最近一单菜品补齐，保证菜单数量
+      const pickedIds = new Set(picks.map((dish) => dish.id))
+      const fallback = uniqueDishes.filter((dish) => !pickedIds.has(dish.id))
+      picks = [...picks, ...shuffleDishes(fallback).slice(0, 3 - picks.length)]
+    }
     if (picks.length === 0) {
       showFeedback('暂无可用菜品', 'error')
       return

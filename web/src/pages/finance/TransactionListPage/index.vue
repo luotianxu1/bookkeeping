@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatCnyAmount as formatAmount } from '@/utils/format'
-// 收支列表页：还原 Pencil「收支列表页」画板中的筛选与日期分组流水。
+// 收支列表页：筛选与日期分组的收支流水。
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {

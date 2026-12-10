@@ -6,6 +6,7 @@ import CommonFeedback from '@/components/common/CommonFeedback/index.vue'
 import CommonLoading from '@/components/common/CommonLoading/index.vue'
 import CommonModal from '@/components/common/CommonModal/index.vue'
 import CommonButton from '@/components/common/CommonButton/index.vue'
+import CommonConfirmSheet from '@/components/common/CommonConfirmSheet/index.vue'
 import SegmentedControl from '@/components/common/SegmentedControl/index.vue'
 import PageHeader from '@/components/common/PageHeader/index.vue'
 import AmountText from '@/components/common/AmountText/index.vue'
@@ -69,6 +70,8 @@ const showDeleteModal = ref(false)
 const isDeletingPosition = ref(false)
 const deleteError = ref('')
 const isSavingAutoInvest = ref(false)
+const pendingDeletePlan = ref<InvestmentAutoInvestPlan | null>(null)
+const deletePlanError = ref('')
 
 const tradeModalRef = ref<InstanceType<typeof TradeModal> | null>(null)
 const editModalRef = ref<InstanceType<typeof EditPositionModal> | null>(null)
@@ -381,21 +384,37 @@ async function updateAutoInvestPlanStatus(plan: InvestmentAutoInvestPlan, status
   }
 }
 
-async function removeAutoInvestPlan(plan: InvestmentAutoInvestPlan) {
-  const currentUser = getStoredCurrentUser()
-  if (!currentUser || isSavingAutoInvest.value) {
+function removeAutoInvestPlan(plan: InvestmentAutoInvestPlan) {
+  if (isSavingAutoInvest.value) {
     return
   }
-  if (!window.confirm('确认删除该定投计划吗？')) {
+  pendingDeletePlan.value = plan
+  deletePlanError.value = ''
+}
+
+function closeDeletePlanConfirm() {
+  if (isSavingAutoInvest.value) {
+    return
+  }
+  pendingDeletePlan.value = null
+  deletePlanError.value = ''
+}
+
+async function confirmDeletePlan() {
+  const currentUser = getStoredCurrentUser()
+  const plan = pendingDeletePlan.value
+  if (!currentUser || !plan || isSavingAutoInvest.value) {
     return
   }
   isSavingAutoInvest.value = true
+  deletePlanError.value = ''
   try {
     await deleteInvestmentAutoInvestPlan(plan.id, currentUser.id)
+    pendingDeletePlan.value = null
     showFeedback('定投计划已删除', 'success')
     await loadDetail()
   } catch (error) {
-    showFeedback(getErrorMessage(error, '删除定投计划失败'), 'error')
+    deletePlanError.value = getErrorMessage(error, '删除定投计划失败')
   } finally {
     isSavingAutoInvest.value = false
   }
@@ -754,6 +773,17 @@ watch(positionId, () => { void loadDetail() }, { immediate: true })
         </div>
       </template>
     </CommonModal>
+
+    <CommonConfirmSheet
+      :model-value="pendingDeletePlan !== null"
+      title="删除定投计划"
+      :message="`确认删除「${pendingDeletePlan?.productName || '该定投计划'}」的定投计划吗？删除后将不再自动扣款。`"
+      confirm-text="确认删除"
+      :loading="isSavingAutoInvest"
+      :error="deletePlanError"
+      @update:model-value="closeDeletePlanConfirm"
+      @confirm="confirmDeletePlan"
+    />
   </section>
 </template>
 

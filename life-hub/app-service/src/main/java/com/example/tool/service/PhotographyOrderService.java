@@ -141,7 +141,7 @@ public class PhotographyOrderService {
             .setScale(2, RoundingMode.HALF_UP);
 
         return switch (normalizedView) {
-            case OVERVIEW_VIEW_YEAR -> buildYearOverview(entities, anchor, costByKey, totalCost, unlinkedCost);
+            case OVERVIEW_VIEW_YEAR -> buildYearOverview(entities, costByKey, totalCost, unlinkedCost);
             case OVERVIEW_VIEW_MONTH -> buildMonthOverview(entities, anchor, costByKey, totalCost, unlinkedCost);
             default -> buildCalendarOverview(entities, anchor, selectedDate, costByKey, totalCost, unlinkedCost);
         };
@@ -359,10 +359,11 @@ public class PhotographyOrderService {
             };
         }
         if (OVERVIEW_VIEW_YEAR.equals(view)) {
-            int endYear = parseYear(anchor, LocalDate.now().getYear());
+            // 总览为全量年份概览：成本取全部历史数据，与"有数据的年份"口径一致
+            int currentYear = LocalDate.now().getYear();
             return new LocalDateTime[]{
-                LocalDate.of(endYear - 4, 1, 1).atStartOfDay(),
-                LocalDate.of(endYear + 1, 1, 1).atStartOfDay()
+                LocalDate.of(2000, 1, 1).atStartOfDay(),
+                LocalDate.of(currentYear + 1, 1, 1).atStartOfDay()
             };
         }
         YearMonth month = parseYearMonth(anchor, YearMonth.now());
@@ -604,29 +605,47 @@ public class PhotographyOrderService {
 
     private PhotographyOrderOverviewResponse buildYearOverview(
         List<PhotographyOrderEntity> entities,
-        String anchor,
         Map<String, BigDecimal> costByKey,
         BigDecimal totalCost,
         BigDecimal unlinkedCost
     ) {
-        int endYear = parseYear(anchor, LocalDate.now().getYear());
-        int startYear = endYear - 4;
+        // 总览展示"有数据的年份"：拍摄年份 + 成本发生年份，按升序排列；无数据时回退当年
+        java.util.TreeSet<Integer> dataYears = new java.util.TreeSet<>();
+        for (PhotographyOrderEntity entity : entities) {
+            if (entity.getShootAt() != null) {
+                dataYears.add(entity.getShootAt().getYear());
+            }
+        }
+        for (String key : costByKey.keySet()) {
+            try {
+                dataYears.add(Integer.parseInt(key));
+            } catch (NumberFormatException ignored) {
+                // 非年份键（理论上不会出现）直接忽略
+            }
+        }
+        if (dataYears.isEmpty()) {
+            dataYears.add(LocalDate.now().getYear());
+        }
+        List<Integer> years = List.copyOf(dataYears);
+        java.util.Set<Integer> yearSet = new java.util.HashSet<>(years);
+
         List<PhotographyOrderEntity> periodOrders = entities.stream()
-            .filter(entity -> entity.getShootAt() != null
-                && entity.getShootAt().getYear() >= startYear
-                && entity.getShootAt().getYear() <= endYear)
+            .filter(entity -> entity.getShootAt() != null && yearSet.contains(entity.getShootAt().getYear()))
             .toList();
+
+        int startYear = years.get(0);
+        int endYear = years.get(years.size() - 1);
 
         PhotographyOrderOverviewResponse response = new PhotographyOrderOverviewResponse();
         response.setView(OVERVIEW_VIEW_YEAR);
         response.setAnchor(String.valueOf(endYear));
         response.setSelectedValue(startYear + "-" + endYear);
-        response.setTitle("近5年订单总览");
+        response.setTitle("年份概览");
         response.setSubtitle(startYear + " - " + endYear + " 的收入趋势与类型分布");
         response.setSummary(buildSummary(periodOrders, totalCost, unlinkedCost));
-        response.setTrendPoints(buildFiveYearTrendPoints(periodOrders, startYear, endYear, costByKey));
+        response.setTrendPoints(buildDataYearTrendPoints(periodOrders, years, costByKey));
         response.setTypeStats(buildTypeStats(periodOrders));
-        response.setBuckets(buildFiveYearBuckets(periodOrders, startYear, endYear, costByKey));
+        response.setBuckets(buildDataYearBuckets(periodOrders, years, costByKey));
         response.setOrders(toResponses(periodOrders));
         return response;
     }
@@ -707,14 +726,12 @@ public class PhotographyOrderService {
             .toList();
     }
 
-    private List<PhotographyOrderOverviewTrendPointResponse> buildFiveYearTrendPoints(
+    private List<PhotographyOrderOverviewTrendPointResponse> buildDataYearTrendPoints(
         List<PhotographyOrderEntity> entities,
-        int startYear,
-        int endYear,
+        List<Integer> years,
         Map<String, BigDecimal> costByKey
     ) {
-        return Stream.iterate(startYear, year -> year + 1)
-            .limit(endYear - startYear + 1L)
+        return years.stream()
             .map(year -> buildTrendPoint(
                 String.valueOf(year),
                 year + "年",
@@ -835,14 +852,12 @@ public class PhotographyOrderService {
             .toList();
     }
 
-    private List<PhotographyOrderOverviewBucketResponse> buildFiveYearBuckets(
+    private List<PhotographyOrderOverviewBucketResponse> buildDataYearBuckets(
         List<PhotographyOrderEntity> entities,
-        int startYear,
-        int endYear,
+        List<Integer> years,
         Map<String, BigDecimal> costByKey
     ) {
-        return Stream.iterate(startYear, year -> year + 1)
-            .limit(endYear - startYear + 1L)
+        return years.stream()
             .map(year -> buildBucket(
                 String.valueOf(year),
                 year + "年",

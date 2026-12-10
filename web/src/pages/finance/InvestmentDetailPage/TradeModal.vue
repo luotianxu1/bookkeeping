@@ -4,6 +4,7 @@ import { useIdempotentSubmit } from '@/composables/useIdempotentSubmit'
 import { computed, ref } from 'vue'
 import CommonButton from '@/components/common/CommonButton/index.vue'
 import CommonModal from '@/components/common/CommonModal/index.vue'
+import CommonConfirmSheet from '@/components/common/CommonConfirmSheet/index.vue'
 import CommonSelect, { type CommonSelectOption } from '@/components/common/CommonSelect/index.vue'
 import SegmentedControl from '@/components/common/SegmentedControl/index.vue'
 import {
@@ -30,6 +31,7 @@ import {
   tradeTimeSlotOptions,
   type TradeFundFeeMode,
 } from './utils'
+import { roundToCents } from '@/utils/format'
 import { getErrorMessage } from '@/api/request'
 
 const submission = useIdempotentSubmit()
@@ -47,6 +49,8 @@ const emit = defineEmits<{
 const visible = defineModel<boolean>('visible', { default: false })
 
 const isSubmitting = ref(false)
+const showDeleteTransactionConfirm = ref(false)
+const deleteTransactionError = ref('')
 const editingTransaction = ref<InvestmentTransaction | null>(null)
 const currentTradeAction = ref<'buy' | 'sell'>('buy')
 const tradeInputMode = ref<'amount' | 'quantity'>('amount')
@@ -229,7 +233,7 @@ function getTradeFundSellFeeAmountValue() {
   if (!Number.isFinite(feeRate) || feeRate < 0) {
     return NaN
   }
-  return Number((amount * feeRate).toFixed(2))
+  return roundToCents(amount * feeRate)
 }
 
 function getTradeFundSellFeeAmountPayload() {
@@ -310,18 +314,32 @@ function openPending(entry: InvestmentTransaction) {
   visible.value = true
 }
 
-async function removePendingTransaction() {
+function openDeleteTransactionConfirm() {
+  if (isSubmitting.value || !editingTransaction.value) return
+  deleteTransactionError.value = ''
+  showDeleteTransactionConfirm.value = true
+}
+
+function closeDeleteTransactionConfirm() {
+  if (isSubmitting.value) return
+  showDeleteTransactionConfirm.value = false
+  deleteTransactionError.value = ''
+}
+
+async function confirmDeleteTransaction() {
   const entry = editingTransaction.value
   const currentUser = getStoredCurrentUser()
   if (!entry || !currentUser || isSubmitting.value) return
-  if (!window.confirm('确认删除这条待确认交易吗？删除后会退回资金或解除冻结份额。')) return
   isSubmitting.value = true
+  deleteTransactionError.value = ''
   try {
     await deleteInvestmentTransaction(entry.id, currentUser.id)
+    showDeleteTransactionConfirm.value = false
     close(true)
     emit('feedback', '待确认交易已删除', 'success')
     emit('saved')
   } catch (error) {
+    deleteTransactionError.value = getErrorMessage(error, '删除交易失败')
     emit('feedback', getErrorMessage(error, '删除交易失败'), 'error')
   } finally {
     isSubmitting.value = false
@@ -395,7 +413,7 @@ async function submitTrade() {
         tradeType: currentTradeAction.value,
         quantity: currentTradeAction.value === 'sell' ? Number(quantity.toFixed(6)) : 0,
         price: null,
-        amount: Number((currentTradeAction.value === 'buy' ? amount : getTradeAmountValue()).toFixed(2)),
+        amount: roundToCents(currentTradeAction.value === 'buy' ? amount : getTradeAmountValue()),
         feeAmount: currentTradeAction.value === 'sell'
           ? getTradeFundSellFeeAmountPayload()
           : (editingTransaction.value ? Number(editingTransaction.value.feeAmount ?? 0) : 0),
@@ -454,7 +472,7 @@ async function submitTrade() {
       tradeType: currentTradeAction.value,
       quantity: Number(quantity.toFixed(6)),
       price,
-      amount: Number(amount.toFixed(2)),
+      amount: roundToCents(amount),
       feeAmount: 0,
       taxAmount: 0,
       currencyCode: currentPosition.value.currencyCode || 'CNY',
@@ -624,7 +642,7 @@ defineExpose({ open, openPending })
 
     <template #footer>
       <div class="investment-detail-modal-actions">
-        <button v-if="editingTransaction" type="button" class="investment-detail-transaction-delete" :disabled="isSubmitting" @click="removePendingTransaction">删除</button>
+        <button v-if="editingTransaction" type="button" class="investment-detail-transaction-delete" :disabled="isSubmitting" @click="openDeleteTransactionConfirm">删除</button>
         <CommonButton variant="secondary" :disabled="isSubmitting" @click="close">
           取消
         </CommonButton>
@@ -634,4 +652,15 @@ defineExpose({ open, openPending })
       </div>
     </template>
   </CommonModal>
+
+  <CommonConfirmSheet
+    :model-value="showDeleteTransactionConfirm"
+    title="删除待确认交易"
+    message="确认删除这条待确认交易吗？删除后会退回资金或解除冻结份额。"
+    confirm-text="确认删除"
+    :loading="isSubmitting"
+    :error="deleteTransactionError"
+    @update:model-value="closeDeleteTransactionConfirm"
+    @confirm="confirmDeleteTransaction"
+  />
 </template>

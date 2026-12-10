@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 通用应用布局：承载页面内容区和底部导航，不包含 Pencil 预览用手机外壳。
+// 通用应用布局：承载页面内容区和底部导航。
 import { onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { AppSection, NavItem } from '@/types/navigation'

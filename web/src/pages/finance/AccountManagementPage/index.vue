@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatAmount } from '@/utils/format'
-// 账户管理页：还原 Pencil「账户管理」画板中的总览、账户分组和新增按钮。
+// 账户管理页：账户总览、账户分组和新增按钮。
 import { computed, onMounted, ref, watch } from 'vue'
 import CommonButton from '@/components/common/CommonButton/index.vue'
 import CommonEmpty from '@/components/common/CommonEmpty/index.vue'

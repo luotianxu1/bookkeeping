@@ -28,3 +28,15 @@ export function formatCnyAmount(value: number | null | undefined, digits = 2) {
     maximumFractionDigits: digits,
   })
 }
+
+/**
+ * 四舍五入金额到分（两位小数）。
+ * 正整数分运算 + 极小 epsilon 修正，避免 1.005 这类浮点值被错误舍入到 1.00。
+ * 用于前端资金试算展示，最终入账值仍以后端 BigDecimal 返回为准。
+ */
+export function roundToCents(value: number): number {
+  if (!Number.isFinite(value)) return NaN
+  const sign = value < 0 ? -1 : 1
+  const scaled = Math.abs(value) * 100
+  return sign * Math.round(scaled + Number.EPSILON * scaled) / 100
+}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useIdempotentSubmit } from '@/composables/useIdempotentSubmit'
-// 记一笔-支出页：还原 Pencil「记一笔-支出」页面结构与交互。
+// 记一笔-支出页：记账录入的页面结构与交互。
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import CommonFeedback from '@/components/common/CommonFeedback/index.vue'
@@ -49,7 +49,15 @@ const entryTypeOptions = ['支出', '收入', '转账']
 const entryType = ref(entryTypeOptions[0])
 const route = useRoute()
 const router = useRouter()
-const currentUserId = computed(() => getStoredCurrentUser()?.id ?? 1)
+function requireUserId(): number {
+  const id = getStoredCurrentUser()?.id
+  if (id === undefined || id === null) {
+    showFeedback('登录状态已失效，请重新登录', 'error')
+    void router.push({ path: '/login', query: { redirect: route.fullPath } })
+    throw new Error('登录状态已失效')
+  }
+  return id
+}
 const editingTransactionId = ref<number | null>(parseRouteNumber(route.query.transactionId))
 
 // 分类数据：支出/收入切换后从后端加载。
@@ -215,7 +223,7 @@ watch(photographyExpense, (checked) => {
 // 摄影订单列表懒加载：仅勾选摄影支出时拉取，失败不阻塞记账
 async function loadPhotographyOrders() {
   try {
-    photographyOrders.value = await getPhotographyOrders({ userId: currentUserId.value, status: 'all' })
+    photographyOrders.value = await getPhotographyOrders({ userId: requireUserId(), status: 'all' })
   } catch {
     photographyOrders.value = []
   }
@@ -348,7 +356,7 @@ async function loadCashAccounts() {
   }
 
   accountOptions.value = await getAccounts({
-    userId: currentUserId.value,
+    userId: requireUserId(),
     accountTypeId: cashType.id,
     status: 'active',
   })
@@ -367,7 +375,7 @@ async function loadCategories() {
   // 转账不需要分类，分类类型只可能是支出或收入
   const categoryType: 'expense' | 'income' = transactionType.value === 'income' ? 'income' : 'expense'
   categories.value = await getCategories({
-    userId: currentUserId.value,
+    userId: requireUserId(),
     type: categoryType,
     status: 'active',
   })
@@ -377,7 +385,12 @@ async function loadCategories() {
 async function saveTransaction() {
   if (saving.value) return
   if (!formReady.value || loading.value) { showFeedback('请等待账户和储蓄目标加载完成后再保存', 'error'); return }
-  const amount = Number(amountInput.value)
+  const rawAmount = amountInput.value.trim()
+  if (!/^\d{1,12}(\.\d{1,2})?$/.test(rawAmount)) {
+    showFeedback('金额格式有误：最多两位小数、整数部分不超过 12 位', 'error')
+    return
+  }
+  const amount = Number(rawAmount)
   if (amount <= 0) {
     showFeedback('请输入大于0的金额', 'error')
     return
@@ -403,7 +416,7 @@ async function saveTransaction() {
 
   try {
     const payload = {
-      userId: currentUserId.value,
+      userId: requireUserId(),
       type: transactionType.value,
       amount,
       currencyCode: selectedAccount.value?.currencyCode ?? 'CNY',
@@ -457,7 +470,7 @@ async function saveTransferTransaction(amount: number) {
 
   try {
     const payload = {
-      userId: currentUserId.value,
+      userId: requireUserId(),
       type: 'transfer' as TransactionType,
       amount,
       currencyCode: transferOutSelectedAccount.value?.currencyCode ?? 'CNY',

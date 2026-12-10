@@ -9,6 +9,7 @@ import {
   type SalaryMonthRecordItem,
 } from '@/api/modules/finance'
 import CommonButton from '@/components/common/CommonButton/index.vue'
+import CommonConfirmSheet from '@/components/common/CommonConfirmSheet/index.vue'
 import CommonFeedback from '@/components/common/CommonFeedback/index.vue'
 import CommonInput from '@/components/common/CommonInput/index.vue'
 import CommonLoading from '@/components/common/CommonLoading/index.vue'
@@ -29,6 +30,8 @@ const feedbackMessage = ref('')
 const feedbackType = ref<'success' | 'error'>('success')
 const showRecordModal = ref(false)
 const editingRecord = ref<SalaryMonthRecordItem | null>(null)
+const showDeleteConfirm = ref(false)
+const deleteError = ref('')
 const selectedYear = ref(String(new Date().getFullYear()))
 
 const recordForm = reactive({
@@ -129,20 +132,38 @@ async function submitRecord() {
   }
 }
 
+function requestDeleteRecord() {
+  if (!editingRecord.value || isSaving.value) {
+    return
+  }
+  deleteError.value = ''
+  showDeleteConfirm.value = true
+}
+
+function closeDeleteConfirm() {
+  if (isSaving.value) {
+    return
+  }
+  showDeleteConfirm.value = false
+  deleteError.value = ''
+}
+
 async function removeRecord() {
   const currentUser = getStoredCurrentUser()
-  if (!currentUser || !editingRecord.value) {
+  const record = editingRecord.value
+  if (!currentUser || !record) {
     return
   }
 
   isSaving.value = true
-  formError.value = ''
+  deleteError.value = ''
   try {
-    pageData.value = await deleteSalaryMonthRecord(editingRecord.value.id, currentUser.id)
+    pageData.value = await deleteSalaryMonthRecord(record.id, currentUser.id)
+    showDeleteConfirm.value = false
     showRecordModal.value = false
     openFeedback('工资记录已删除', 'success')
   } catch (error) {
-    formError.value = getErrorMessage(error, '工资记录删除失败')
+    deleteError.value = getErrorMessage(error, '工资记录删除失败')
   } finally {
     isSaving.value = false
   }
@@ -253,7 +274,7 @@ function openFeedback(message: string, type: 'success' | 'error') {
             variant="secondary"
             class="salary-danger-action"
             :disabled="isSaving"
-            @click="removeRecord"
+            @click="requestDeleteRecord"
           >
             删除记录
           </CommonButton>
@@ -271,6 +292,17 @@ function openFeedback(message: string, type: 'success' | 'error') {
     </CommonModal>
 
     <CommonFeedback v-model="feedbackVisible" :message="feedbackMessage" :type="feedbackType" />
+
+    <CommonConfirmSheet
+      :model-value="showDeleteConfirm"
+      title="删除工资记录"
+      message="确认删除这条工资记录吗？删除后相关工资统计会同步更新。"
+      confirm-text="确认删除"
+      :loading="isSaving"
+      :error="deleteError"
+      @update:model-value="closeDeleteConfirm"
+      @confirm="removeRecord"
+    />
   </section>
 </template>
 

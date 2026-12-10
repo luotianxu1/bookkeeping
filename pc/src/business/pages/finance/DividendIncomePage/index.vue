@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatPercentage } from '@/business/utils/percentage'
+import { confirmAction } from '@/business/utils/confirm'
 
 import MetricStrip from '@/business/components/MetricStrip.vue'
 import DesktopRecordList from '@/business/components/DesktopRecordList.vue'
@@ -432,8 +433,14 @@ function getIncomeCoveragePercentText() {
   return formatPercentage(incomeCoveragePercent.value)
 }
 
-function deleteExpenseItem(id: number) {
-  void removeExpenseItem(id)
+async function deleteExpenseItem(id: number, name: string) {
+  if (!currentUserId.value) {
+    return
+  }
+  if (!(await confirmAction(`确认删除「${name}」这条固定支出吗？删除后相关收息覆盖测算会同步更新。`))) {
+    return
+  }
+  await removeExpenseItem(id)
 }
 
 async function removeExpenseItem(id: number) {
@@ -619,7 +626,7 @@ type ExpenseRow = (typeof expenseCoverageItems.value)[number]
             <el-button link type="primary" @click="openEditExpenseModal(row)">
               修改
             </el-button>
-            <el-button link type="danger" @click="deleteExpenseItem(row.id)">
+            <el-button link type="danger" @click="deleteExpenseItem(row.id, row.name)">
               删除
             </el-button>
           </div>

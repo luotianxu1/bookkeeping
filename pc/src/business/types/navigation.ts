@@ -1,4 +1,4 @@
-// 应用导航类型：描述 Pencil 文件中底部 Tab 对应的业务分区。
+// 应用导航类型：描述底部 Tab 对应的业务分区。
 export type AppSection = 'finance' | 'food' | 'tools' | 'profile'
 
 export type NavItem = {
